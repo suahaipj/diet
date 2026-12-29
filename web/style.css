@@ -462,5 +462,5 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .cal-help summary::before { content: 'ⓘ '; }
 .cal-help .cal-legend { margin: 6px 0 0; }
 
-.ic-ex { width: 15px; height: 15px; fill: var(--text); vertical-align: -3px; }
+.ic-ex { width: 16px; height: 16px; fill: var(--text); vertical-align: -3px; }
 .cal-marks > span { display: inline-flex; }
