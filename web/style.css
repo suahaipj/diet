@@ -487,3 +487,44 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .day-sum .ds-line { margin: 4px 0 0; line-height: 1.4; overflow-wrap: anywhere; }
 .day-sum .ds-line .k { color: var(--muted); margin-right: 4px; }
 .day-sum .empty { margin: 2px 0; }
+
+/* ---------- 사진·글로 식단 기록 (3단계) ---------- */
+.add-btn.wide { grid-column: 1 / -1; min-height: 64px; grid-auto-flow: column; justify-content: center; gap: 10px; }
+.mc-sheet { min-height: 70vh; display: flex; flex-direction: column; }
+.mc-sheet .sheet-body { flex: 1; display: flex; flex-direction: column; }
+.mc { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.mc-log { flex: 1; display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; }
+.mc-top { display: flex; justify-content: flex-end; margin-top: -6px; }
+.mc-intro { padding: 8px 2px; }
+.mc-msg { display: flex; flex-direction: column; gap: 4px; max-width: 85%; }
+.mc-msg.me { align-self: flex-end; align-items: flex-end; }
+.mc-msg.ai { align-self: flex-start; }
+.mc-bubble { margin: 0; padding: 8px 12px; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.92rem; }
+.mc-msg.me .mc-bubble { background: var(--text); color: var(--bg); border-radius: 16px 16px 4px 16px; }
+.mc-msg.ai .mc-bubble { background: var(--surface); border: 1px solid var(--line); border-radius: 16px 16px 16px 4px; }
+.mc-bubble.err { color: var(--danger); }
+.mc-thumb { width: 120px; height: 120px; object-fit: cover; border-radius: 12px; }
+.mc-card { display: grid; gap: 10px; }
+.mc-when { display: flex; gap: 8px; }
+.mc-when input { flex: 1; min-width: 0; }
+.mc-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mc-item { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.mc-item-head { display: flex; align-items: center; gap: 6px; }
+.mc-item-head strong { min-width: 0; overflow-wrap: anywhere; }
+.mc-kcal { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mc-x { min-height: 32px; padding: 0 4px; }
+.mc-item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mc-g { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 0.85rem; }
+.mc-g input { width: 76px; min-height: 36px; }
+.mc-item-row { flex-wrap: nowrap; }
+.mc-por { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.mc-por .chip-btn { min-height: 32px; min-width: 36px; padding: 2px 6px; }
+.mc-por-unit { color: var(--muted); font-size: 0.8rem; }
+.mc-g input { width: 64px; }
+.mc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mc-input { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); background: var(--bg); padding: 8px 0 calc(env(safe-area-inset-bottom) + 12px); margin-bottom: calc(-20px - env(safe-area-inset-bottom)); display: grid; gap: 6px; }
+.mc-row { display: flex; align-items: flex-end; gap: 6px; }
+.mc-row textarea { flex: 1; min-width: 0; resize: none; min-height: 40px; max-height: 120px; font: inherit; }
+.mc-cam { position: relative; cursor: pointer; }
+.mc-photo { display: flex; align-items: center; gap: 8px; }
+.mc-photo img { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; }

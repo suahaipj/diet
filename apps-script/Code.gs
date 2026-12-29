@@ -290,6 +290,14 @@ function foodDbToPer100_(x) {
   return { name: String(x.FOOD_NM_KR || ''), code: String(x.FOOD_CD || ''), per100: per100 };
 }
 
+/**
+ * 편집기에서 ▶ 실행하는 점검. 처음 실행하면 바깥 요청 권한을 묻고, 결과를 실행 로그에 보여 줌.
+ * 키 값은 로그에 나오지 않음.
+ */
+function checkAi() {
+  console.log(JSON.stringify(aiCheck_('쌀밥'), null, 2));
+}
+
 /** 설정 점검: AI 키·모델과 식약처 DB 키가 동작하는지, DB 응답 필드가 예상과 같은지 확인함 */
 function aiCheck_(name) {
   const out = { ok: true, model: geminiModel_() };

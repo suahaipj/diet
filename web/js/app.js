@@ -12,6 +12,7 @@ import {
   openMealForm, openExerciseForm, openWeightForm, openGoalForm, openBodyForm,
   settingsFormHtml, bindSettingsForm, openSettingsSheet,
 } from './forms.js';
+import { openMealChat } from './mealchat.js';
 
 const VIEWS = {
   today: { el: () => $('#view-today'), render: renderToday },
@@ -97,18 +98,20 @@ function startApp() {
 
 function openAddMenu() {
   openSheet('기록하기', `<div class="add-grid">
+      <button type="button" class="add-btn wide" data-add="chat"><span aria-hidden="true">📷</span>사진·글로 식단 기록</button>
       <button type="button" class="add-btn" data-add="meal"><span aria-hidden="true">🍚</span>식단</button>
       <button type="button" class="add-btn" data-add="exercise"><span aria-hidden="true">🏃</span>운동</button>
       <button type="button" class="add-btn" data-add="weight"><span aria-hidden="true">⚖️</span>체중</button>
       <button type="button" class="add-btn" data-add="supps"><span aria-hidden="true">💊</span>영양제 체크</button>
       <button type="button" class="add-btn" data-add="inbody"><span aria-hidden="true">📊</span>인바디</button>
     </div>
-    <p class="hint">사진·채팅 기록은 3단계에서 추가됨</p>`, (sheet, close) => {
+    <p class="hint">식단 버튼은 영양값을 직접 넣는 양식임</p>`, (sheet, close) => {
     sheet.addEventListener('click', (e) => {
       const b = e.target.closest('[data-add]');
       if (!b) return;
       close();
       const date = current === 'records' ? currentRecordsDate() : localDateString();
+      if (b.dataset.add === 'chat') openMealChat({ date });
       if (b.dataset.add === 'meal') openMealForm({ date });
       if (b.dataset.add === 'exercise') openExerciseForm({ date });
       if (b.dataset.add === 'weight') openWeightForm(date);

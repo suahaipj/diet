@@ -23,6 +23,12 @@ const ERROR_TEXT = {
   network: '연결 실패. 인터넷 연결을 확인',
   bad_response: '응답을 읽지 못함. 웹앱 주소와 접근 권한 확인',
   no_settings: '연결 설정을 먼저 저장',
+  ai_not_configured: 'AI 키가 없음. 스크립트 속성 GEMINI_API_KEY 확인',
+  ai_limit: '오늘 AI 사용 한도를 다 씀. 내일 다시 하거나 직접 입력',
+  ai_busy: 'AI가 바쁘거나 무료 한도를 넘음. 잠시 후 다시 시도',
+  ai_failed: 'AI 호출 실패',
+  ai_bad_json: 'AI 답을 읽지 못함. 다시 보내거나 직접 입력',
+  invalid_meal_input: '사진이나 설명이 필요함',
 };
 
 export function errorText(r) {

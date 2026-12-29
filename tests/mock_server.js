@@ -12,7 +12,10 @@ const { createGasEnv } = require('./gas_mock');
 const root = path.join(__dirname, '..');
 const webDir = path.join(root, 'web');
 const PW = 'test-pw-가짜';
-const env = createGasEnv([path.join(root, 'apps-script', 'Code.gs')], { APP_PASSWORD: PW, SHEET_ID: 'fake-id', PERIOD_SHEET_ID: 'fake-period-id' });
+const env = createGasEnv([path.join(root, 'apps-script', 'Code.gs'), path.join(root, 'apps-script', 'ai.gs')],
+  { APP_PASSWORD: PW, SHEET_ID: 'fake-id', PERIOD_SHEET_ID: 'fake-period-id', GEMINI_API_KEY: 'fake-key', FOODDB_KEY: 'fake-db-key' });
+// AI·식약처 DB는 가짜 응답 (tests/fake_ai.js). 분석 요청은 1.5초 늦게 답해 '분석 중' 화면을 볼 수 있게 함
+env.setFetch(require('./fake_ai').makeFetch());
 if (process.argv.includes('--seed')) {
   // 가짜 생리 트래커 파일 (실제 기록 아님): 오늘 기준 3일 전 시작, 그 전 주기 28·30일
   const pss = env.addSpreadsheet('fake-period-id');
@@ -67,11 +70,12 @@ http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      const slow = body.indexOf('"action":"analyzeMeal"') >= 0;
       setTimeout(() => {
         const out = env.ctx.doPost({ postData: { contents: body } }).body;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(out);
-      }, 120);
+      }, slow ? 1500 : 120);
     });
     return;
   }

@@ -25,9 +25,16 @@ function fakeMeal(note, previous) {
   if (/콩나물.*안 먹/.test(n)) items[2].eaten = false;
   if (/국.*반|찌개.*반/.test(n)) { items[1].grams = 100; items[1].conversion = '찌개 반 → 100g'; }
   if (/소스/.test(n) === false && /음료/.test(n)) question = '음료는 어떤 걸 얼마나 마셨는지 알려 줄래요?';
-  if (previous && previous.length && !/두 숟가락/.test(n)) {
+  if (previous && previous.length) {
     // 이어서 고칠 때: 이전 카드의 분량을 유지
-    previous.forEach((p) => { const it = items.find((x) => x.name === p.name); if (it && p.grams && !/반/.test(n)) it.grams = p.grams; if (it && p.eaten === false) it.eaten = false; });
+    // 이어서 고칠 때: 이번 말에서 언급하지 않은 음식은 이전 카드 값을 유지 (실제 AI에게 주는 규칙 9와 같음)
+    previous.forEach((p) => {
+      const it = items.find((x) => x.name === p.name);
+      if (!it) return;
+      const mentioned = (it.name === '김치찌개' && /국.*반|찌개.*반/.test(n)) || (it.name === '쌀밥' && /두 숟가락/.test(n));
+      if (!mentioned && p.grams) it.grams = p.grams;
+      if (p.eaten === false) it.eaten = false;
+    });
   }
   return { items, question };
 }
