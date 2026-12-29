@@ -54,6 +54,23 @@ function cardKcal(card) {
   return { sum, missing };
 }
 
+// 카드에 보여 줄 탄단지당 (값이 감에 맞는지 확인용)
+const MACROS = [['탄수화물_g', '탄수화물'], ['단백질_g', '단백질'], ['지방_g', '지방'], ['당류_g', '당류']];
+function macroLine(it) {
+  return MACROS.map(([k, label]) => {
+    const v = nutrientOf(it, k);
+    return `${label} ${v === '' ? '—' : `${fmt(v)}g`}`;
+  }).join(' · ');
+}
+function macroTotals(card) {
+  return MACROS.map(([k, label]) => {
+    let sum = 0;
+    let any = false;
+    card.items.filter((x) => x.eaten).forEach((x) => { const v = nutrientOf(x, k); if (v !== '') { sum += v; any = true; } });
+    return `<div class="mc-stat"><span class="k">${label}</span><span class="v">${any ? `${fmt(Math.round(sum * 10) / 10)}g` : '—'}</span></div>`;
+  }).join('');
+}
+
 // ---------------------------------------------------------------- 사진 줄이기 (위치 정보 등 EXIF는 다시 그리면서 빠짐)
 
 async function shrinkPhoto(file) {
@@ -393,10 +410,12 @@ function renderCard(card) {
             <label class="mc-g"><input type="number" inputmode="decimal" min="1" step="any" value="${esc(x.grams)}" data-grams="${i}" aria-label="${esc(x.name)} 분량 g"> g</label>
             ${x.baseGrams ? `<span class="mc-por" role="group" aria-label="${esc(x.name)} 인분">${PORTIONS.map((p) => `<button type="button" class="chip-btn${x.grams === r1(x.baseGrams * p) ? ' on' : ''}" data-portion="${p}" data-i="${i}" aria-label="${p}인분">${p}</button>`).join('')}<span class="mc-por-unit">인분</span></span>` : ''}
           </div>
+          <p class="mc-macro">${macroLine(x)}</p>
           ${x.conversion || range || (x.dbName && x.dbName !== x.name) ? `<p class="hint">${esc([x.conversion, range, x.dbName && x.dbName !== x.name ? `DB: ${x.dbName}` : ''].filter(Boolean).join(' · '))}</p>` : ''}
         </li>`;
       }).join('')}</ul>
       ${skipped.length ? `<p class="hint">뺀 음식: ${esc(skipped.map((x) => x.name).join(', '))}</p>` : ''}
+      <div class="mc-totals" aria-label="합계 탄단지당">${macroTotals(card)}</div>
       <div class="mc-foot">
         <span>합계 <strong>${fmt(k.sum)}</strong> kcal${k.missing ? ` <small class="muted">(값 없음 ${k.missing}개)</small>` : ''}</span>
         ${card.saved && !card.dirty && !card.reopen ? '<button type="button" class="link" data-reopen>이 카드 고치기</button>' : ''}
