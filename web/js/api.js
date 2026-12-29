@@ -29,6 +29,9 @@ const ERROR_TEXT = {
   ai_failed: 'AI 호출 실패',
   ai_bad_json: 'AI 답을 읽지 못함. 다시 보내거나 직접 입력',
   invalid_meal_input: '사진이나 설명이 필요함',
+  invalid_query: '검색어를 1~50자로 입력',
+  fooddb_not_configured: '식약처 DB 키가 없음. 스크립트 속성 FOODDB_KEY 확인',
+  fooddb_failed: '식약처 DB를 읽지 못함. 잠시 후 다시 시도',
 };
 
 export function errorText(r) {

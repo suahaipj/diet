@@ -529,3 +529,15 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .mc-cam { position: relative; cursor: pointer; }
 .mc-photo { display: flex; align-items: center; gap: 8px; }
 .mc-photo img { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; }
+
+/* 식단 추가: 음식 검색 */
+.food-search { display: grid; gap: 8px; }
+.food-search .inline-form input { flex: 1; min-width: 0; text-align: left; }
+.food-results { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.food-results li + li { border-top: 1px solid var(--line); }
+.food-results button {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px;
+  padding: 8px 12px; background: none; border: none; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+.food-results button small { white-space: nowrap; }
+.hint.err { color: var(--danger); }

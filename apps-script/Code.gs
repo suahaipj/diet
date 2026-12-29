@@ -122,6 +122,8 @@ function handleRequest_(e) {
       return withLock_(() => saveGoal_(req.goal, req.today));
     case 'analyzeMeal':
       return analyzeMeal_(req);
+    case 'searchFood':
+      return searchFood_(req.q);
     case 'aiCheck':
       return aiCheck_(req.name);
     case 'uploadTest':
@@ -313,6 +315,87 @@ function checkAi() {
   console.log(JSON.stringify(aiCheck_('쌀밥'), null, 2));
 }
 
+/**
+ * 식단 직접 입력용 음식 검색: 식약처 DB에서 이름으로 찾아 100g당 값으로 돌려줌. AI는 쓰지 않음.
+ * 같은 검색어는 6시간 동안 캐시(Apps Script 캐시의 최대 보관 시간).
+ */
+function searchFood_(q) {
+  q = typeof q === 'string' ? q.trim() : '';
+  if (!q || q.length > 50) fail_('invalid_query');
+  const key = foodDbKey_();
+  if (!key) fail_('fooddb_not_configured');
+  const cache = CacheService.getScriptCache();
+  const ck = 'fs:' + q;
+  const hit = cache.get(ck);
+  if (hit) return { ok: true, items: JSON.parse(hit) };
+  let list;
+  try {
+    list = foodDbFetch_(key, q, 40);
+  } catch (e) {
+    console.error('식약처 DB 검색 실패: ' + e);
+    fail_('fooddb_failed');
+  }
+  const want = q.replace(/\s/g, '');
+  const nm = (x) => String(x.FOOD_NM_KR || '').replace(/\s/g, '');
+  const short = (x) => nm(x).split('_').pop();
+  const rank = (x) => (short(x) === want || nm(x) === want ? 0 : short(x).indexOf(want) === 0 ? 1 : 2) * 2 +
+    (String(x.DB_CLASS_NM || '').indexOf('대표') >= 0 ? 0 : 1);
+  const items = list
+    .map((x, i) => ({ x: x, i: i, r: rank(x) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .slice(0, 30)
+    .map((o) => {
+      const p = foodDbToPer100_(o.x);
+      const serving = parseFloat(String(o.x.Z10500 || '').replace(/[^0-9.]/g, ''));
+      return {
+        name: p.name,
+        maker: String(o.x.MAKER_NM || o.x.MFR_NM || '').replace(/^해당없음$/, '').slice(0, 50),
+        cls: String(o.x.DB_CLASS_NM || ''),
+        serving: isFinite(serving) && serving > 0 ? serving : '',
+        per100: p.per100,
+      };
+    });
+  cache.put(ck, JSON.stringify(items), 21600);
+  return { ok: true, items: items };
+}
+
+/**
+ * 자주 먹은 음식: 최근 FREQUENT_DAYS일 식단 기록에서 이름별 횟수를 세어 상위 FREQUENT_MAX개.
+ * 마지막 기록의 분량과 영양값을 쓰고, 분량이 있으면 100g당 값도 계산해 둠(분량을 바꾸면 비례 계산).
+ */
+const FREQUENT_DAYS = 120;
+const FREQUENT_MAX = 20;
+const MEAL_NUTRIENTS = ['칼로리_kcal', '탄수화물_g', '단백질_g', '지방_g', '당류_g', '나트륨_mg', '식이섬유_g'];
+function frequentFoods_(rows, today) {
+  const byName = {};
+  rows.forEach((r) => {
+    const name = String(r['음식명'] || '').trim();
+    const when = String(r['일시'] || '');
+    if (!name || !when || daysBetween_(when.slice(0, 10), today) > FREQUENT_DAYS) return;
+    const f = byName[name] || (byName[name] = { name: name, count: 0, last: null });
+    f.count++;
+    if (!f.last || when > String(f.last['일시'])) f.last = r;
+  });
+  return Object.keys(byName).map((k) => byName[k])
+    .sort((a, b) => b.count - a.count || (String(a.last['일시']) < String(b.last['일시']) ? 1 : -1))
+    .slice(0, FREQUENT_MAX)
+    .map((f) => {
+      const r = f.last;
+      const g = Number(r['분량_g']);
+      const values = {};
+      const per100 = {};
+      MEAL_NUTRIENTS.forEach((k) => {
+        const v = r[k] === '' || r[k] === null || r[k] === undefined ? '' : Number(r[k]);
+        values[k] = v === '' || !isFinite(v) ? '' : v;
+        per100[k] = values[k] === '' || !(g > 0) ? '' : Math.round((values[k] * 100 / g) * 100) / 100;
+      });
+      return {
+        name: f.name, count: f.count, grams: g > 0 ? g : '', values: values, per100: g > 0 ? per100 : null,
+        source: String(r['값출처'] || ''),
+      };
+    });
+}
+
 /** 설정 점검: AI 키·모델과 식약처 DB 키가 동작하는지, DB 응답 필드가 예상과 같은지 확인함 */
 function aiCheck_(name) {
   const out = { ok: true, model: geminiModel_() };
@@ -412,6 +495,7 @@ function load_(from, to, today) {
     meals: meals.rows.filter(inPeriod).map(stripRow_),
     exercises: exercises.rows.filter(inPeriod).map(stripRow_),
     suppLogs: suppLogs.rows.filter(inPeriod).map(stripRow_),
+    frequentFoods: frequentFoods_(meals.rows, today),
     period: readPeriod_(),
   };
 }

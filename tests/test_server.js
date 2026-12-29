@@ -458,6 +458,53 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
     assert.strictEqual(env.sheets['식단'].rows.length, 1, '머리글만 있음');
     assert.strictEqual(env.post({ action: 'analyzeMeal', note: '김치찌개', password: 'x' }).error, 'unauthorized');
   });
+  t('음식 검색: 이름이 같은 품목대표가 먼저, 제품은 제조사·1회 제공량 포함, AI 한도에 안 셈', () => {
+    env.setFetch(makeFetch());
+    P.AI_USAGE = '';
+    const r = env.call('searchFood', { q: '라면' });
+    assert.strictEqual(r.ok, true);
+    assert.deepStrictEqual(r.items.map((x) => x.name), ['면류_라면', '라면_가짜면 매운맛']);
+    const prod = r.items[1];
+    assert.strictEqual(prod.maker, '가짜식품');
+    assert.strictEqual(prod.serving, 120);
+    assert.strictEqual(prod.per100['칼로리_kcal'], 420);
+    assert.strictEqual(prod.per100['식이섬유_g'], '', 'DB에 없는 값은 빈칸');
+    assert.strictEqual(r.items[0].serving, '');
+    assert.strictEqual(P.AI_USAGE, '', 'AI 호출 아님');
+    const n = env.fetchLog.length;
+    env.call('searchFood', { q: '라면' });
+    assert.strictEqual(env.fetchLog.length, n, '같은 검색어는 캐시');
+    assert.deepStrictEqual(env.call('searchFood', { q: '없는음식' }).items, []);
+    assert.strictEqual(env.call('searchFood', { q: '  ' }).error, 'invalid_query');
+    const key = P.FOODDB_KEY;
+    delete P.FOODDB_KEY;
+    assert.strictEqual(env.call('searchFood', { q: '닭가슴살' }).error, 'fooddb_not_configured');
+    P.FOODDB_KEY = key;
+    env.setFetch(makeFetch({ dbOff: true }));
+    assert.strictEqual(env.call('searchFood', { q: '닭가슴살' }).error, 'fooddb_failed');
+    env.setFetch(makeFetch());
+  });
+  t('자주 먹은 음식: 최근 120일 횟수 순, 마지막 기록의 분량·100g당 값', () => {
+    const today = '2026-12-30';
+    const mk = (id, d, name, g, kcal) => ({ '기록ID': id, '일시': d + ' 12:00', '끼니': '점심', '음식명': name, '분량_g': g, '칼로리_kcal': kcal, '입력방법': '직접입력', '값출처': '식약처DB' });
+    env.call('saveRecords', { tab: '식단', records: [
+      mk('F1', '2026-12-01', '닭가슴살', 100, 109), mk('F2', '2026-12-10', '닭가슴살', 150, 163.5), mk('F3', '2026-12-20', '닭가슴살', 200, 218),
+      mk('F4', '2026-12-25', '바나나', '', 90), mk('F5', '2026-12-26', '바나나', '', 95),
+      mk('F6', '2026-06-01', '옛날음식', 100, 100), mk('F7', '2026-06-02', '옛날음식', 100, 100), mk('F8', '2026-06-03', '옛날음식', 100, 100), mk('F9', '2026-06-04', '옛날음식', 100, 100),
+    ] });
+    const r = env.call('load', { from: '2026-12-01', to: '2026-12-30', today });
+    const ff = r.frequentFoods;
+    assert.ok(!ff.some((x) => x.name === '옛날음식'), '120일 넘은 기록은 제외');
+    const chicken = ff.find((x) => x.name === '닭가슴살');
+    assert.strictEqual(ff[0].name, '닭가슴살');
+    assert.strictEqual(chicken.count, 3);
+    assert.strictEqual(chicken.grams, 200, '마지막 기록의 분량');
+    assert.strictEqual(chicken.per100['칼로리_kcal'], 109);
+    assert.strictEqual(chicken.per100['당류_g'], '', '모르는 값은 빈칸');
+    const banana = ff.find((x) => x.name === '바나나');
+    assert.strictEqual(banana.per100, null, '분량이 없으면 100g당 계산 안 함');
+    assert.strictEqual(banana.values['칼로리_kcal'], 95);
+  });
   t('aiCheck: AI·DB 키 동작과 DB 응답 필드 확인', () => {
     const r = env.call('aiCheck', { name: '쌀밥' });
     assert.strictEqual(r.ai, 'ok');

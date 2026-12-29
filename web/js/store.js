@@ -14,6 +14,7 @@ export const state = {
   weights: [],
   body: [],            // 내 상황(체중·인바디) 전체
   period: null,        // 생리 트래커 시트(읽기 전용). 연결 안 했으면 null
+  frequentFoods: [],   // 최근 자주 먹은 음식 (서버가 식단 기록에서 셈)
   days: new Map(),     // 날짜 → { meals, exercises, suppLogs }
   loaded: new Set(),   // 불러온 날짜
   closedGoalIds: [],   // 이번 실행에서 자동으로 닫힌 목표
@@ -53,6 +54,7 @@ export async function load(from, to) {
   state.weights = r.weights || [];
   state.body = r.body || [];
   state.period = r.period || null;
+  state.frequentFoods = r.frequentFoods || [];
   if (r.closedGoalIds && r.closedGoalIds.length) state.closedGoalIds = r.closedGoalIds;
   for (let d = from; d <= to; d = addDays(d, 1)) {
     state.days.set(d, { meals: [], exercises: [], suppLogs: [] });
@@ -242,7 +244,8 @@ export function saveSnapshot() {
   state.days.forEach((v, k) => { if (k >= from) days[k] = v; });
   const snap = {
     savedAt: Date.now(), profile: state.profile, goals: state.goals, summaries: state.summaries,
-    productRows: state.productRows, weights: state.weights, body: state.body, period: state.period, days,
+    productRows: state.productRows, weights: state.weights, body: state.body, period: state.period,
+    frequentFoods: state.frequentFoods, days,
   };
   try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap)); } catch (e) { /* 공간 부족이면 생략 */ }
 }
@@ -260,6 +263,7 @@ export function restoreSnapshot() {
   state.weights = snap.weights || [];
   state.body = snap.body || [];
   state.period = snap.period || null;
+  state.frequentFoods = snap.frequentFoods || [];
   state.days = new Map(Object.entries(snap.days));
   outbox.forEach((op) => applyLocal(op.action, op.payload));
   state.ready = true;

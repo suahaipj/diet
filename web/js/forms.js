@@ -52,13 +52,28 @@ export function openMealForm({ date, existing } = {}) {
   const [d, tm] = splitDateTime(existing, date);
   const e = existing || {};
   const meal = e['끼니'] || mealForTime(tm);
+  const freq = existing ? [] : store.state.frequentFoods.slice(0, 20);
   const body = `<form class="form" novalidate>
+    ${existing ? '' : `<div class="food-search">
+      <div class="inline-form">
+        <input type="search" data-fq placeholder="음식 검색 (식약처 DB)" maxlength="50" enterkeyhint="search" aria-label="음식 검색">
+        <button type="button" class="btn small" data-fsearch>검색</button>
+      </div>
+      <div data-fresults></div>
+      ${freq.length ? `<div class="presets" role="group" aria-label="자주 먹은 음식">
+        ${freq.map((f, i) => `<button type="button" class="chip-btn" data-freq="${i}">${esc(f.name)} <small class="muted">×${f.count}</small></button>`).join('')}
+      </div>` : ''}
+    </div>`}
     <label class="field">음식명<input name="음식명" required maxlength="100" value="${val(e['음식명'])}" placeholder="예: 김치찌개"></label>
     <div class="seg" role="radiogroup" aria-label="끼니">
       ${MEALS.map((m) => `<label><input type="radio" name="끼니" value="${m}" ${m === meal ? 'checked' : ''}><span>${m}</span></label>`).join('')}
     </div>
     ${dateTimeFields(d, tm)}
     ${numField('분량_g', '분량 (g)', e['분량_g'])}
+    <div class="presets" data-portions hidden role="group" aria-label="인분">
+      ${[0.5, 1, 1.5, 2].map((p) => `<button type="button" class="chip-btn" data-portion="${p}">${p}인분</button>`).join('')}
+    </div>
+    <p class="hint" data-picked></p>
     <p class="hint">모르는 값은 비워 두면 됨. 0으로 채우지 않음</p>
     <div class="grid2">
       ${NUTRIENTS.map((n) => numField(n.key, `${n.name} (${n.unit})`, e[n.key])).join('')}
@@ -68,6 +83,82 @@ export function openMealForm({ date, existing } = {}) {
   </form>`;
   openSheet(existing ? '식단 수정' : '식단 추가', body, (sheet, close) => {
     const form = $('form', sheet);
+    // 검색·자주 먹은 음식에서 고른 값: 100g당 값이 있으면 분량을 바꿀 때 영양값을 비례 계산함
+    let picked = null; // { per100|null, baseGrams, source }
+    let edited = false;
+    const gramsEl = form.elements['분량_g'];
+    const fillNutrients = () => {
+      if (!picked || !picked.per100) return;
+      const g = Number(gramsEl.value);
+      NUTRIENTS.forEach((n) => {
+        const v = picked.per100[n.key];
+        form.elements[n.key].value = v === '' || v === null || v === undefined || !(g > 0) ? ''
+          : String(n.key === '칼로리_kcal' || n.key === '나트륨_mg' ? Math.round((v * g) / 100) : Math.round((v * g) / 10) / 10);
+      });
+      edited = false;
+      markPortion();
+    };
+    const markPortion = () => {
+      const box = $('[data-portions]', sheet);
+      box.hidden = !(picked && picked.per100 && picked.baseGrams);
+      box.querySelectorAll('[data-portion]').forEach((b) => {
+        b.classList.toggle('on', !!picked && Number(gramsEl.value) === Math.round(picked.baseGrams * Number(b.dataset.portion) * 10) / 10);
+      });
+    };
+    const pick = (p) => {
+      picked = p;
+      form.elements['음식명'].value = p.name;
+      gramsEl.value = p.grams === '' || p.grams === undefined ? '' : String(p.grams);
+      if (p.per100) fillNutrients();
+      else NUTRIENTS.forEach((n) => { form.elements[n.key].value = p.values && p.values[n.key] !== '' ? String(p.values[n.key]) : ''; });
+      $('[data-picked]', sheet).textContent = p.note;
+      markPortion();
+      const res = $('[data-fresults]', sheet);
+      if (res) res.innerHTML = '';
+    };
+    let results = [];
+    const runSearch = async (btn) => {
+      const q = $('[data-fq]', sheet).value.trim();
+      if (!q) return;
+      const box = $('[data-fresults]', sheet);
+      box.innerHTML = '<p class="hint">찾는 중…</p>';
+      const r = await busy(btn, () => callApi('searchFood', { q }));
+      if (!r.ok) { box.innerHTML = `<p class="hint err">${esc(errorText(r))}</p>`; return; }
+      results = r.items;
+      box.innerHTML = results.length ? `<ul class="food-results">${results.map((x, i) => `<li><button type="button" data-fpick="${i}">
+          <span>${esc(x.name.replace(/^[^_]*_/, ''))}${x.maker ? ` <small class="muted">${esc(x.maker)}</small>` : ''}</span>
+          <small class="muted">${x.per100['칼로리_kcal'] === '' ? '' : `${fmt(x.per100['칼로리_kcal'])} kcal/100g`}</small>
+        </button></li>`).join('')}</ul>` : '<p class="hint">결과 없음. 이름을 짧게 바꿔 보거나 직접 입력</p>';
+    };
+    const fs = $('[data-fsearch]', sheet);
+    if (fs) {
+      fs.addEventListener('click', () => runSearch(fs));
+      $('[data-fq]', sheet).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); runSearch(fs); } });
+    }
+    sheet.addEventListener('click', (ev) => {
+      const fp = ev.target.closest('[data-fpick]');
+      if (fp) {
+        const x = results[Number(fp.dataset.fpick)];
+        const grams = x.serving || 100;
+        pick({ name: x.name.replace(/^[^_]*_/, ''), grams, baseGrams: grams, per100: x.per100, source: '식약처DB',
+          note: `식약처 DB: ${x.name}${x.maker ? ` (${x.maker})` : ''} · ${x.serving ? `1회 제공량 ${fmt(x.serving)}g` : '100g 기준'}` });
+        return;
+      }
+      const fq = ev.target.closest('[data-freq]');
+      if (fq) {
+        const f = freq[Number(fq.dataset.freq)];
+        pick({ name: f.name, grams: f.grams, baseGrams: f.grams, per100: f.per100, values: f.values, source: f.source || '직접입력',
+          note: `지난 기록에서 가져옴 (${f.count}번 먹음)${f.per100 ? '' : ' · 분량이 없던 기록이라 비례 계산 안 함'}` });
+        return;
+      }
+      const pb = ev.target.closest('[data-portion]');
+      if (pb && picked && picked.per100 && picked.baseGrams) {
+        gramsEl.value = String(Math.round(picked.baseGrams * Number(pb.dataset.portion) * 10) / 10);
+        fillNutrients();
+      }
+    });
+    gramsEl.addEventListener('input', () => { fillNutrients(); markPortion(); });
+    NUTRIENTS.forEach((n) => form.elements[n.key].addEventListener('input', () => { edited = true; }));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const v = formValues(form);
@@ -79,9 +170,9 @@ export function openMealForm({ date, existing } = {}) {
         '음식명': v['음식명'],
         '분량_g': numOrBlank(v['분량_g']),
         '입력방법': e['입력방법'] || '직접입력',
-        '값출처': e['값출처'] || '직접입력',
+        '값출처': e['값출처'] || (picked ? picked.source : '직접입력'),
         '출처링크': e['출처링크'] || '',
-        '수정여부': existing ? 'Y' : '',
+        '수정여부': existing || edited ? 'Y' : '',
         '사용자설명': v['사용자설명'],
         '사진링크': e['사진링크'] || '',
       };

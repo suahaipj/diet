@@ -6,6 +6,9 @@
 const FAKE_DB = {
   쌀밥: { FOOD_NM_KR: '쌀밥', FOOD_CD: 'F-1', DB_CLASS_NM: '품목대표', SERVING_SIZE: '100g', AMT_NUM1: '143', AMT_NUM3: '2.5', AMT_NUM4: '0.3', AMT_NUM6: '31.7', AMT_NUM7: '', AMT_NUM8: '0.3', AMT_NUM13: '2' },
   김치찌개: { FOOD_NM_KR: '찌개_김치찌개', FOOD_CD: 'F-2', DB_CLASS_NM: '품목대표', SERVING_SIZE: '200g', AMT_NUM1: '110', AMT_NUM3: '8', AMT_NUM4: '6', AMT_NUM6: '6', AMT_NUM7: '2', AMT_NUM8: '2', AMT_NUM13: '1200' },
+  '라면_가짜면 매운맛': { FOOD_NM_KR: '라면_가짜면 매운맛', FOOD_CD: 'P-1', DB_CLASS_NM: '상용제품', MAKER_NM: '가짜식품', SERVING_SIZE: '100g', Z10500: '120g', AMT_NUM1: '420', AMT_NUM3: '8', AMT_NUM4: '14', AMT_NUM6: '65', AMT_NUM7: '3', AMT_NUM8: '', AMT_NUM13: '1500' },
+  라면: { FOOD_NM_KR: '면류_라면', FOOD_CD: 'F-4', DB_CLASS_NM: '품목대표', SERVING_SIZE: '100g', AMT_NUM1: '110', AMT_NUM3: '2.5', AMT_NUM4: '4', AMT_NUM6: '16', AMT_NUM7: '', AMT_NUM8: '0.8', AMT_NUM13: '420' },
+  닭가슴살: { FOOD_NM_KR: '닭가슴살', FOOD_CD: 'F-5', DB_CLASS_NM: '품목대표', SERVING_SIZE: '100g', AMT_NUM1: '109', AMT_NUM3: '23', AMT_NUM4: '1.2', AMT_NUM6: '0', AMT_NUM7: '0', AMT_NUM8: '0', AMT_NUM13: '50' },
   배추김치: { FOOD_NM_KR: '배추김치', FOOD_CD: 'F-3', DB_CLASS_NM: '품목대표', SERVING_SIZE: '100g', AMT_NUM1: '19', AMT_NUM3: '1.5', AMT_NUM4: '0.5', AMT_NUM6: '3.5', AMT_NUM7: '1', AMT_NUM8: '2.5', AMT_NUM13: '600' },
 };
 
@@ -80,8 +83,9 @@ function makeFetch({ badJsonTimes = 0, dbOff = false, aiStatus = 200 } = {}) {
     if (url.indexOf('apis.data.go.kr') >= 0) {
       if (dbOff) return { code: 500, body: 'error' };
       const name = decodeURIComponent((url.match(/FOOD_NM_KR=([^&]*)/) || [])[1] || '');
-      const hit = FAKE_DB[name];
-      return { body: { header: { resultCode: '00' }, body: { totalCount: hit ? 1 : 0, items: hit ? [hit] : [] } } };
+      // 이름이 들어간 것을 모두 돌려줌 (실제 DB처럼 부분 일치)
+      const list = Object.keys(FAKE_DB).filter((k) => k.indexOf(name) >= 0 || FAKE_DB[k].FOOD_NM_KR.indexOf(name) >= 0).map((k) => FAKE_DB[k]);
+      return { body: { header: { resultCode: '00' }, body: { totalCount: list.length, items: list } } };
     }
     throw new Error('예상 밖 주소: ' + url);
   };
