@@ -95,7 +95,8 @@ function kcalRing(eaten, goal, cls = 'ring') {
     ? `<circle cx="32" cy="32" r="${r}" class="${c}" stroke="${stroke}"/>`
     : `<path d="M ${pt(0)} A ${r} ${r} 0 ${f > 0.5 ? 1 : 0} 1 ${pt(f)}" class="${c}" stroke="${stroke}"/>`);
   let arc = '';
-  if (p > 0.005) arc = seg(p, 'ring-fg', `url(#${gid})`);
+  // 넘었으면 꽉 찬 바퀴는 연한 청록으로 낮춰서 넘은 부분이 튀어 보이게 함
+  if (p > 0.005) arc = seg(p, 'ring-fg', over > 0.005 ? 'var(--ring-soft)' : `url(#${gid})`);
   // 넘은 만큼은 같은 링 위에 진한 색으로 한 바퀴 더 겹쳐 그림 (120%면 진한 색이 20%만큼)
   if (over > 0.005) arc += seg(over, 'ring-fg ring-over', 'var(--ring-over)');
   return `<svg class="${cls}" viewBox="0 0 64 64" role="img" aria-label="목표의 ${Math.round(raw * 100)}% 먹음">
