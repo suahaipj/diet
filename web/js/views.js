@@ -829,6 +829,21 @@ const INBODY_KEYS = [
   { key: '내장지방레벨', name: '내장지방', unit: '', digits: 0 },
 ];
 
+function inbodyRows() {
+  return store.state.body.filter((r) => r['날짜'] && INBODY_KEYS.some((k) => toNum(r[k.key]) !== null));
+}
+
+/** 지난 인바디 (설정 → 지난 인바디). 최근 것부터, 누르면 그날 값을 고침 */
+function pastInbodyHtml() {
+  const rows = inbodyRows().slice().reverse();
+  if (!rows.length) return '<p class="empty">인바디 기록 없음</p>';
+  return `<p class="hint">날짜마다 한 줄씩 쌓임. 같은 날짜에 다시 입력하면 그날 값을 고침</p>
+    <ul class="list compact">${rows.map((r) => `<li><button type="button" class="list-btn col-btn" data-inbody-date="${esc(r['날짜'])}">
+      <span><strong>${esc(r['날짜'])}</strong>
+        <small class="muted">${INBODY_KEYS.filter((k) => toNum(r[k.key]) !== null).map((k) => `${k.name} ${fmt(toNum(r[k.key]), k.digits)}${k.unit}`).join(' · ')}</small></span>
+      <span aria-hidden="true">›</span></button></li>`).join('')}</ul>`;
+}
+
 function inbodyCard(body) {
   const rows = body.filter((r) => INBODY_KEYS.some((k) => toNum(r[k.key]) !== null));
   const last = rows[rows.length - 1];
@@ -896,6 +911,7 @@ export function renderGoal(el) {
       <h3>설정</h3>
       <ul class="list compact">
         <li><button type="button" class="list-btn" data-act="past-goals"><span>지난 목표${past.length ? ` <small class="muted">${past.length}개</small>` : ''}</span><span aria-hidden="true">›</span></button></li>
+        <li><button type="button" class="list-btn" data-act="past-inbody"><span>지난 인바디${inbodyRows().length ? ` <small class="muted">${inbodyRows().length}개</small>` : ''}</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="supps"><span>영양제 관리</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="settings"><span>연결 설정</span><span aria-hidden="true">›</span></button></li>
         <li><label class="list-row night-row"><span>야간 근무 모드<small class="muted">하루를 낮 12시에 나누고 끼니 시간을 12시간 밂. 이 기기에만 적용</small></span>
@@ -949,5 +965,13 @@ export function bindGoal(el, { openSettings }) {
     if (a === 'supps') openSupplementManager();
     if (a === 'settings') openSettings();
     if (a === 'past-goals') openSheet('지난 목표', pastGoalsHtml(pastGoals(), store.state.summaries));
+    if (a === 'past-inbody') {
+      openSheet('지난 인바디', pastInbodyHtml(), (sheet) => {
+        sheet.addEventListener('click', (ev) => {
+          const b = ev.target.closest('[data-inbody-date]');
+          if (b) openBodyForm(b.dataset.inbodyDate);
+        });
+      });
+    }
   });
 }
