@@ -23,6 +23,7 @@
   --ring-a: #2cc2a6;   /* 칼로리 링 그라데이션 (화면에서 유일한 색) */
   --ring-b: #0f7d6b;
   --ring-track: #e6e9ed;
+  --ring-over: #064e43;  /* 목표를 넘은 만큼 겹쳐 그리는 진한 색 */
   --chart-line: #8d96a1;
   --period: #e7a3b1;        /* 생리 표시 (옅은 장밋빛, 강조색 외 유일한 색) */
   --period-bg: rgba(231, 163, 177, 0.22);
@@ -60,6 +61,7 @@
     --ring-a: #6ee7d0;
     --ring-b: #14a38b;
     --ring-track: #2a3542;
+    --ring-over: #0a6b5c;
     --chart-line: #8e99a6;
     --period: #e9a6b5;
     --period-bg: rgba(233, 166, 181, 0.18);

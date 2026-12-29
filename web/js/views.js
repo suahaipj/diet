@@ -89,13 +89,16 @@ function kcalRing(eaten, goal, cls = 'ring') {
     const t = 2 * Math.PI * f - Math.PI / 2; // 12시 방향에서 시계 방향
     return `${(32 + r * Math.cos(t)).toFixed(2)} ${(32 + r * Math.sin(t)).toFixed(2)}`;
   };
+  const raw = goal ? Math.max(0, eaten / goal) : 0;
+  const over = Math.min(1, Math.max(0, raw - 1)); // 목표를 넘은 몫 (두 바퀴째까지만 그림)
+  const seg = (f, c, stroke) => (f >= 0.999
+    ? `<circle cx="32" cy="32" r="${r}" class="${c}" stroke="${stroke}"/>`
+    : `<path d="M ${pt(0)} A ${r} ${r} 0 ${f > 0.5 ? 1 : 0} 1 ${pt(f)}" class="${c}" stroke="${stroke}"/>`);
   let arc = '';
-  if (p >= 0.999) {
-    arc = `<circle cx="32" cy="32" r="${r}" class="ring-fg" stroke="url(#${gid})"/>`;
-  } else if (p > 0.005) {
-    arc = `<path d="M ${pt(0)} A ${r} ${r} 0 ${p > 0.5 ? 1 : 0} 1 ${pt(p)}" class="ring-fg" stroke="url(#${gid})"/>`;
-  }
-  return `<svg class="${cls}" viewBox="0 0 64 64" role="img" aria-label="목표의 ${Math.round(p * 100)}% 먹음">
+  if (p > 0.005) arc = seg(p, 'ring-fg', `url(#${gid})`);
+  // 넘은 만큼은 같은 링 위에 진한 색으로 한 바퀴 더 겹쳐 그림 (120%면 진한 색이 20%만큼)
+  if (over > 0.005) arc += seg(over, 'ring-fg ring-over', 'var(--ring-over)');
+  return `<svg class="${cls}" viewBox="0 0 64 64" role="img" aria-label="목표의 ${Math.round(raw * 100)}% 먹음">
     <defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" style="stop-color:var(--ring-a)"/><stop offset="1" style="stop-color:var(--ring-b)"/>
     </linearGradient></defs>
