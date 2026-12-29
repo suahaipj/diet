@@ -400,7 +400,16 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
     assert.strictEqual(r.items[1].grams, 100);
     assert.strictEqual(r.items[2].eaten, false);
     const text = JSON.parse(env.fetchLog[env.fetchLog.length - 1].opts.payload).contents[0].parts[0].text;
-    assert.ok(text.indexOf('현재 확인 카드') === 0);
+    assert.ok(text.indexOf('현재 확인 카드') >= 0);
+  });
+  t('먹은 때: 지금 시각을 AI에 알려 주고, 읽은 날짜·시각·끼니를 돌려줌(틀린 형식은 버림)', () => {
+    const r = env.call('analyzeMeal', { note: '어제 점심 1시 반쯤 김치찌개 먹었어', now: '2026-12-30 (수) 20:10' });
+    assert.deepStrictEqual(r.when, { date: '2026-12-29', time: '13:30', meal: '점심' });
+    const text = JSON.parse(env.fetchLog[env.fetchLog.length - 1].opts.payload).contents[0].parts[0].text;
+    assert.ok(text.indexOf('지금: 2026-12-30 (수) 20:10') === 0);
+    const r2 = env.call('analyzeMeal', { note: '시각이상 김치찌개', now: '이상한 값' });
+    assert.deepStrictEqual(r2.when, { date: '', time: '', meal: '' });
+    assert.deepStrictEqual(env.call('analyzeMeal', { note: '김치찌개' }).when, { date: '', time: '', meal: '' });
   });
   t('DB 조회 결과는 캐시함 (같은 음식 두 번째는 DB를 부르지 않음)', () => {
     const before = env.fetchLog.filter((x) => x.url.indexOf('data.go.kr') >= 0).length;

@@ -34,6 +34,10 @@ const MEAL_SYSTEM_PROMPT = [
   '9. 현재 확인 카드(previous)가 주어지면 사용자의 새 말을 그 목록에 적용한 "전체 목록"을 돌려준다. 새 기록을 따로 만들지 않는다.',
   '10. 어떤 음식을 말하는지 불분명할 때만 question으로 되묻는다.',
   '11. 질병 진단이나 극단적 절식 안내는 하지 않는다.',
+  '12. 사용자가 먹은 때를 말하면 when에 적는다. 말하지 않은 칸은 빈 문자열이다.',
+  '   date: YYYY-MM-DD. "어제", "그저께", "월요일" 같은 말은 메시지 첫 줄의 지금 날짜 기준으로 계산한다.',
+  '   time: HH:MM 24시간. "3시쯤"처럼 오전·오후가 없으면 문맥과 지금 시각으로 판단한다(지금보다 미래가 되지 않게). "점심에"처럼 시각이 없으면 빈 문자열.',
+  '   meal: 아침·점심·저녁·간식 중 사용자가 직접 말한 것만. 말하지 않았으면 빈 문자열.',
 ].join('\n');
 
 // Gemini responseSchema (OpenAPI 부분 집합)
@@ -71,8 +75,13 @@ const MEAL_SCHEMA = {
       },
     },
     question: { type: 'STRING' },
+    when: {
+      type: 'OBJECT',
+      properties: { date: { type: 'STRING' }, time: { type: 'STRING' }, meal: { type: 'STRING' } },
+      required: ['date', 'time', 'meal'],
+    },
   },
-  required: ['items', 'question'],
+  required: ['items', 'question', 'when'],
 };
 
 /**
@@ -81,7 +90,7 @@ const MEAL_SCHEMA = {
  */
 function aiAnalyzeMeal_(input) {
   const parts = [];
-  let text = '';
+  let text = '지금: ' + input.now + '\n\n';
   if (input.previous && input.previous.length) {
     text += '현재 확인 카드(previous):\n' + JSON.stringify(input.previous) + '\n\n';
   }
@@ -91,7 +100,7 @@ function aiAnalyzeMeal_(input) {
 
   const out = geminiJson_(MEAL_SYSTEM_PROMPT, parts, MEAL_SCHEMA);
   if (!out || !Array.isArray(out.items)) aiFail_('ai_bad_json');
-  return { items: out.items, question: typeof out.question === 'string' ? out.question : '' };
+  return { items: out.items, question: typeof out.question === 'string' ? out.question : '', when: out.when || {} };
 }
 
 /**
@@ -99,7 +108,8 @@ function aiAnalyzeMeal_(input) {
  * 하루 AI 한도에는 세지 않음. 시트에 쓰지 않음.
  */
 function checkMeal() {
-  const out = aiAnalyzeMeal_({ note: '점심에 콩나물국밥 한 그릇이랑 깍두기 조금', previous: [] });
+  const out = aiAnalyzeMeal_({ note: '어제 1시쯤 콩나물국밥 한 그릇이랑 깍두기 조금 먹었어', previous: [],
+    now: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd (E) HH:mm') });
   console.log(geminiModel_() + '\n' + JSON.stringify(out, null, 2));
 }
 

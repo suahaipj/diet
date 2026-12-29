@@ -11,6 +11,9 @@ const MAX_MESSAGES = 40;
 const MAX_SIDE = 1024;      // 보내기 전에 긴 변을 이 크기로 줄임 (제안값)
 const JPEG_QUALITY = 0.8;
 const PORTIONS = [0.5, 1, 1.5, 2];
+// 끼니만 말하고 시각은 말하지 않았을 때 쓰는 시각 (제안값)
+const MEAL_TIME = { 아침: '08:00', 점심: '12:30', 저녁: '18:30' };
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
 let chat = readChat();
 const photoUrls = new Map(); // 이번에 연 동안만 보이는 사진 미리보기 (저장 안 함)
@@ -152,6 +155,7 @@ export function openMealChat({ date } = {}) {
         mime: 'image/jpeg',
         note,
         previous: followUp ? card.items.map((x) => ({ name: x.name, grams: x.grams, eaten: x.eaten })) : [],
+        now: `${localDateString()} (${DOW[new Date().getDay()]}) ${localTimeString()}`,
       });
       sending = false;
       if (!r.ok) {
@@ -159,6 +163,8 @@ export function openMealChat({ date } = {}) {
       } else {
         chat.card = buildCard(r, followUp ? card : null, { date, note, photo: !!photo });
         const ai = [];
+        const whenText = applyWhen(chat.card, r.when);
+        if (whenText) ai.push(whenText);
         if (r.question) ai.push(r.question);
         ai.push(followUp ? (card.saved ? '고친 내용을 카드에 반영함. 맞으면 다시 저장을 눌러 주셈' : '카드에 반영함') : '아래 카드를 확인하고 저장을 눌러 주셈');
         if (!r.dbReady) ai.push('(식약처 DB 키가 없어 영양값은 모두 AI 추정임)');
@@ -258,6 +264,21 @@ function buildCard(r, prev, { date, note, photo }) {
     };
   });
   return card;
+}
+
+/** 말에서 읽은 먹은 날짜·시각·끼니를 카드에 넣음. 바뀐 게 있으면 안내 문장을 돌려줌 */
+function applyWhen(card, when) {
+  if (!when) return '';
+  const before = `${card.date} ${card.time} ${card.meal}`;
+  if (when.date) card.date = when.date;
+  if (when.time) card.time = when.time;
+  else if (when.meal && MEAL_TIME[when.meal] && when.meal !== card.meal) card.time = MEAL_TIME[when.meal];
+  if (when.meal) card.meal = when.meal;
+  else if (when.time) card.meal = mealForTime(when.time);
+  if (`${card.date} ${card.time} ${card.meal}` === before) return '';
+  if (card.saved) card.dirty = true;
+  const [, m, d] = card.date.split('-');
+  return `${Number(m)}월 ${Number(d)}일 ${card.time} ${card.meal}으로 적음`;
 }
 
 async function saveCard(card) {

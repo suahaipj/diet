@@ -162,8 +162,10 @@ function analyzeMeal_(req) {
   if (image.length > MAX_IMAGE_CHARS) fail_('invalid_meal_input', '사진이 너무 큼');
   const mime = /^image\/(jpeg|png|webp)$/.test(req.mime) ? req.mime : 'image/jpeg';
 
+  // 지금 날짜·시각: 화면이 보낸 기기 시각(형식이 맞을 때), 아니면 시트 시간대 날짜
+  const now = /^\d{4}-\d{2}-\d{2} \([^)]{1,3}\) \d{2}:\d{2}$/.test(req.now) ? req.now : todayInSheetTz_();
   useAiQuota_();
-  const ai = aiAnalyzeMeal_({ image: image, mime: mime, note: note, previous: previous });
+  const ai = aiAnalyzeMeal_({ image: image, mime: mime, note: note, previous: previous, now: now });
 
   const items = ai.items.slice(0, 30).map((it) => {
     const name = String(it.name || '').slice(0, 100);
@@ -193,7 +195,16 @@ function analyzeMeal_(req) {
     }
     return item;
   });
-  return { ok: true, items: items, question: String(ai.question || '').slice(0, 300), dbReady: !!foodDbKey_() };
+  return { ok: true, items: items, question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), dbReady: !!foodDbKey_() };
+}
+
+/** AI가 읽은 먹은 때. 형식이 틀린 칸은 버림 (화면은 빈 칸이면 기존 값을 그대로 씀) */
+function cleanWhen_(w) {
+  w = w && typeof w === 'object' ? w : {};
+  const date = typeof w.date === 'string' && isValidDate_(w.date) ? w.date : '';
+  const time = typeof w.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(w.time) ? w.time : '';
+  const meal = ['아침', '점심', '저녁', '간식'].indexOf(w.meal) >= 0 ? w.meal : '';
+  return { date: date, time: time, meal: meal };
 }
 
 function slimItem_(it) {

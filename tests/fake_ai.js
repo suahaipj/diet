@@ -10,7 +10,7 @@ const FAKE_DB = {
 };
 
 /** 사용자의 말에 따라 바뀌는 가짜 분석 결과 */
-function fakeMeal(note, previous) {
+function fakeMeal(note, previous, nowDate) {
   const items = [
     { name: '쌀밥', searchName: '쌀밥', grams: 210, gramsMin: 180, gramsMax: 240, eaten: true, conversion: '',
       est: { kcal: 150, carb: 33, protein: 2.6, fat: 0.3, sugar: null, sodium: 3, fiber: 0.3 } },
@@ -36,7 +36,14 @@ function fakeMeal(note, previous) {
       if (p.eaten === false) it.eaten = false;
     });
   }
-  return { items, question };
+  const when = { date: '', time: '', meal: '' };
+  const hm = n.match(/(\d{1,2})시(?:\s*(\d{1,2})분|\s*반)?/);
+  if (hm) { let h = Number(hm[1]); if (h < 7) h += 12; when.time = String(h).padStart(2, '0') + ':' + (hm[2] ? hm[2].padStart(2, '0') : /반/.test(hm[0]) ? '30' : '00'); }
+  if (/어제/.test(n) && nowDate) { const d = new Date(nowDate + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); when.date = d.toISOString().slice(0, 10); }
+  const ml = n.match(/아침|점심|저녁|간식/);
+  if (ml) when.meal = ml[0];
+  if (/시각이상/.test(n)) when.time = '25:99';
+  return { items, question, when };
 }
 
 /** UrlFetchApp 가짜 처리기. opts.badJsonTimes 만큼 형식이 틀린 응답을 먼저 줌 */
@@ -52,7 +59,8 @@ function makeFetch({ badJsonTimes = 0, dbOff = false, aiStatus = 200 } = {}) {
       else {
         const prevMatch = text.match(/previous\):\n(.*)\n/);
         const note = (text.match(/사용자의 말: (.*)$/) || [])[1] || '';
-        out = fakeMeal(note.indexOf('(없음') === 0 ? '' : note, prevMatch ? JSON.parse(prevMatch[1]) : null);
+        const nowDate = (text.match(/^지금: (\d{4}-\d{2}-\d{2})/) || [])[1];
+        out = fakeMeal(note.indexOf('(없음') === 0 ? '' : note, prevMatch ? JSON.parse(prevMatch[1]) : null, nowDate);
       }
       if (bad > 0) { bad--; return { body: { candidates: [{ content: { parts: [{ text: '이건 JSON이 아님' }] } }] } }; }
       return { body: { candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] } };
