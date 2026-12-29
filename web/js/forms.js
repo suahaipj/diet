@@ -500,6 +500,7 @@ export function bindSettingsForm(form, onConnected) {
     if (r.ok) {
       saveSettings(url, password);
       set('연결됨', 'ok');
+      store.flush(); // 비밀번호 문제로 멈춰 있던 기록을 다시 보냄
       onConnected();
     } else {
       set(errorText(r) + ' (저장하지 않음)', 'error');
@@ -522,8 +523,10 @@ export function bindSettingsForm(form, onConnected) {
       });
     }
     if (e.target.closest('[data-forget]')) {
-      if (!confirm('이 기기에 저장된 주소와 비밀번호를 지울까요?')) return;
+      const n = store.pendingCount();
+      if (!confirm(`이 기기에 저장된 주소와 비밀번호를 지울까요?${n ? `\n시트에 아직 못 보낸 기록 ${n}개도 함께 지워짐` : ''}`)) return;
       clearSettings();
+      store.clearLocalData();
       location.reload();
     }
   });

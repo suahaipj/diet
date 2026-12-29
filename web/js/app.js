@@ -44,9 +44,15 @@ function show(name) {
 
 async function loadAll() {
   const today = localDateString();
-  $('#loading').hidden = false;
+  // 저장해 둔 화면이 있으면 그걸 먼저 보여 주고, 시트 내용은 뒤에서 받아 바꿈
+  const shown = store.state.ready;
+  if (!shown) $('#loading').hidden = false;
   const r = await store.load(addDays(today, -6), today);
   $('#loading').hidden = true;
+  if (!r.ok && shown) {
+    toast(`시트에서 새로 못 받음: ${errorText(r)}`, 'error');
+    return;
+  }
   if (!r.ok) {
     $('#load-error').hidden = false;
     $('#load-error-text').textContent = errorText(r);
@@ -68,8 +74,10 @@ async function loadAll() {
 function startApp() {
   $('#onboarding').hidden = true;
   $('#app').hidden = false;
+  store.restoreSnapshot();
   show(current);
   loadAll();
+  store.flush();
 }
 
 function openAddMenu() {
@@ -97,6 +105,7 @@ function openAddMenu() {
 
 function init() {
   store.onChange(render);
+  store.setNotifier((r, op) => toast(`시트 저장 실패로 되돌림: ${errorText(r)}`, 'error'));
   bindToday($('#view-today'));
   bindRecords($('#view-records'), render);
   bindGoal($('#view-goal'), { openSettings: () => openSettingsSheet(loadAll) });

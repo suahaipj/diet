@@ -1,4 +1,6 @@
 // 앱 상태. 시트가 원본이고, 여기에는 불러온 값과 방금 저장한 값만 둠.
+// 기록 저장은 화면에 먼저 반영하고, 시트에는 보낼 목록(outbox)에 넣어 뒤에서 차례로 보냄 (2026-12-30 사용자 요청).
+// 보낼 목록과 마지막 화면 상태는 이 기기의 localStorage에 둠. 목표·프로필은 서버 확인이 필요해 바로 보냄.
 import { callApi } from './api.js';
 import { localDateString, addDays, groupProducts } from './calc.js';
 
@@ -15,6 +17,7 @@ export const state = {
   loaded: new Set(),   // 불러온 날짜
   closedGoalIds: [],   // 이번 실행에서 자동으로 닫힌 목표
   ready: false,
+  syncError: null,     // 시트로 보내지 못한 이유 (다시 시도 중)
 };
 
 const TAB_KEY = { '식단': 'meals', '운동': 'exercises', '영양제기록': 'suppLogs' };
@@ -37,8 +40,10 @@ const byTime = (a, b) => (a['일시'] < b['일시'] ? -1 : a['일시'] > b['일�
 /** 기간(from~to)의 기록과 공통 데이터를 불러옴 */
 export async function load(from, to) {
   state.today = localDateString();
+  const pendingAtStart = outbox.slice();
   const r = await callApi('load', { from, to, today: state.today });
   if (!r.ok) return r;
+  lastRange = [from, to];
   state.profile = r.profile || {};
   state.goals = r.goals || [];
   state.summaries = r.summaries || {};
@@ -57,6 +62,13 @@ export async function load(from, to) {
   put(r.meals, 'meals');
   put(r.exercises, 'exercises');
   put(r.suppLogs, 'suppLogs');
+  // 아직 시트에 안 간 기록을 다시 얹음 (요청 중에 보내진 것도 포함. 같은 ID면 덮어써서 중복 없음)
+  const seen = new Set();
+  pendingAtStart.concat(outbox).forEach((op) => {
+    if (seen.has(op.opId)) return;
+    seen.add(op.opId);
+    applyLocal(op.action, op.payload);
+  });
   state.days.forEach((v) => { v.meals.sort(byTime); v.exercises.sort(byTime); v.suppLogs.sort(byTime); });
   state.ready = true;
   emit();
@@ -69,49 +81,214 @@ export async function ensureDay(date) {
   return load(date, date);
 }
 
+// ---------------------------------------------------------------- 화면에 바로 반영
+
 function removeLocal(tab, id) {
   const key = TAB_KEY[tab];
   state.days.forEach((v) => { v[key] = v[key].filter((r) => r['기록ID'] !== id); });
 }
 
-export async function saveRecord(tab, rec) {
-  const r = await callApi('saveRecords', { tab, records: [rec] });
-  if (!r.ok) return r;
-  removeLocal(tab, rec['기록ID']);
-  const list = day(rec['일시'].slice(0, 10))[TAB_KEY[tab]];
-  list.push(rec);
-  list.sort(byTime);
+function setWeightLocal(date, weight) {
+  state.weights = state.weights.filter((w) => w.date !== date)
+    .concat([{ date, weight }])
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+const round1 = (n) => Math.round(Number(n) * 10) / 10;
+
+/** 서버 요청과 같은 내용을 화면 상태에 반영함. 보낼 목록을 다시 얹을 때도 씀 */
+function applyLocal(action, p) {
+  if (action === 'saveRecords') {
+    p.records.forEach((rec) => {
+      removeLocal(p.tab, rec['기록ID']);
+      const list = day(rec['일시'].slice(0, 10))[TAB_KEY[p.tab]];
+      list.push(rec);
+      list.sort(byTime);
+    });
+  } else if (action === 'deleteRecords') {
+    p.ids.forEach((id) => removeLocal(p.tab, id));
+  } else if (action === 'saveProduct') {
+    state.productRows = state.productRows.filter((x) => x['제품ID'] !== p.productId)
+      .concat(p.rows.map((x) => ({ ...x, '제품ID': p.productId })));
+    state.products = groupProducts(state.productRows);
+  } else if (action === 'deleteProduct') {
+    state.productRows = state.productRows.filter((x) => x['제품ID'] !== p.productId);
+    state.products = groupProducts(state.productRows);
+  } else if (action === 'addWeight') {
+    const w = round1(p.weight);
+    setWeightLocal(p.date, w);
+    const b = state.body.find((x) => x['날짜'] === p.date);
+    if (b) b['체중_kg'] = w; else state.body.push({ '날짜': p.date, '체중_kg': w });
+    state.body.sort((a, c) => (a['날짜'] < c['날짜'] ? -1 : 1));
+  } else if (action === 'saveBody') {
+    const item = p.item;
+    let b = state.body.find((x) => x['날짜'] === item['날짜']);
+    if (!b) { b = { '날짜': item['날짜'] }; state.body.push(b); }
+    Object.entries(item).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined) b[k] = v; });
+    state.body.sort((a, c) => (a['날짜'] < c['날짜'] ? -1 : 1));
+    if (item['체중_kg'] !== '' && item['체중_kg'] != null) setWeightLocal(item['날짜'], round1(item['체중_kg']));
+  }
+}
+
+// ---------------------------------------------------------------- 시트로 보낼 목록
+
+const OUTBOX_KEY = 'diet-app-outbox';
+const SNAPSHOT_KEY = 'diet-app-snapshot';
+const RETRY_MS = 15000;
+// 이 오류는 잠시 뒤 다시 보냄. 비밀번호·잠김·옛 서버 코드는 설정을 고칠 때까지 멈춤.
+const RETRY_ERRORS = new Set(['network', 'busy', 'server_error', 'bad_response']);
+const HOLD_ERRORS = new Set(['unauthorized', 'locked', 'no_settings', 'unknown_action', 'server_not_configured']);
+
+let outbox = readJson(OUTBOX_KEY, []);
+let flushing = false;
+let retryTimer = null;
+let lastRange = null;
+let notify = () => {};
+
+function readJson(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; }
+}
+function saveOutbox() {
+  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)); } catch (e) { /* 저장 공간 부족: 메모리에는 남음 */ }
+}
+
+/** 시트로 보내지 못하고 버린 기록을 알릴 함수 (app.js에서 toast를 넘김) */
+export function setNotifier(fn) { notify = fn; }
+export function pendingCount() { return outbox.length; }
+
+function enqueue(action, payload) {
+  const op = { opId: newId('Q'), action, payload, at: Date.now() };
+  applyLocal(action, payload);
+  outbox.push(op);
+  saveOutbox();
   emit();
-  return r;
+  flush();
+  return op;
+}
+
+/** 보낼 목록을 순서대로 시트에 보냄. 한 번에 하나만 돌아감 */
+export async function flush() {
+  if (flushing || !outbox.length) return;
+  flushing = true;
+  clearTimeout(retryTimer);
+  let dropped = false;
+  try {
+    while (outbox.length) {
+      const op = outbox[0];
+      const r = await callApi(op.action, op.payload);
+      if (r.ok) {
+        outbox.shift();
+        state.syncError = null;
+        saveOutbox();
+        emit();
+        continue;
+      }
+      if (HOLD_ERRORS.has(r.error)) { state.syncError = r; break; }
+      if (RETRY_ERRORS.has(r.error) || !r.error) {
+        state.syncError = r;
+        retryTimer = setTimeout(flush, RETRY_MS);
+        break;
+      }
+      // 값이 틀려 서버가 거절한 기록: 다시 보내도 안 되므로 버리고 알림
+      outbox.shift();
+      saveOutbox();
+      dropped = true;
+      notify(r, op);
+    }
+  } finally {
+    flushing = false;
+    emit();
+  }
+  if (dropped && lastRange) load(lastRange[0], lastRange[1]); // 화면을 시트 내용으로 되돌림
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => flush());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) flush(); else saveSnapshot(); });
+}
+
+// ---------------------------------------------------------------- 마지막 화면 상태 (앱을 열자마자 보여 줌)
+
+const SNAPSHOT_DAYS = 14;
+
+export function saveSnapshot() {
+  if (!state.ready) return;
+  const from = addDays(localDateString(), -SNAPSHOT_DAYS);
+  const days = {};
+  state.days.forEach((v, k) => { if (k >= from) days[k] = v; });
+  const snap = {
+    savedAt: Date.now(), profile: state.profile, goals: state.goals, summaries: state.summaries,
+    productRows: state.productRows, weights: state.weights, body: state.body, days,
+  };
+  try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap)); } catch (e) { /* 공간 부족이면 생략 */ }
+}
+
+/** 저장해 둔 화면 상태를 바로 띄움. 있으면 true. 이후 load()가 시트 내용으로 바꿈 */
+export function restoreSnapshot() {
+  const snap = readJson(SNAPSHOT_KEY, null);
+  if (!snap || !snap.days) return false;
+  state.today = localDateString();
+  state.profile = snap.profile || {};
+  state.goals = snap.goals || [];
+  state.summaries = snap.summaries || {};
+  state.productRows = snap.productRows || [];
+  state.products = groupProducts(state.productRows);
+  state.weights = snap.weights || [];
+  state.body = snap.body || [];
+  state.days = new Map(Object.entries(snap.days));
+  outbox.forEach((op) => applyLocal(op.action, op.payload));
+  state.ready = true;
+  emit();
+  return true;
+}
+
+export function clearLocalData() {
+  outbox = [];
+  saveOutbox();
+  try { localStorage.removeItem(SNAPSHOT_KEY); } catch (e) { /* 무시 */ }
+}
+
+let snapTimer = null;
+listeners.add(() => { clearTimeout(snapTimer); snapTimer = setTimeout(saveSnapshot, 500); });
+
+// ---------------------------------------------------------------- 저장 (화면 먼저, 시트는 뒤에서)
+
+export async function saveRecord(tab, rec) {
+  enqueue('saveRecords', { tab, records: [rec] });
+  return { ok: true, queued: true };
 }
 
 export async function deleteRecord(tab, id) {
-  const r = await callApi('deleteRecords', { tab, ids: [id] });
-  if (!r.ok) return r;
-  removeLocal(tab, id);
-  emit();
-  return r;
+  enqueue('deleteRecords', { tab, ids: [id] });
+  return { ok: true, queued: true };
 }
 
 export async function saveProduct(productId, rows) {
-  const r = await callApi('saveProduct', { productId, rows });
-  if (!r.ok) return r;
-  state.productRows = state.productRows.filter((x) => x['제품ID'] !== productId)
-    .concat(rows.map((x) => ({ ...x, '제품ID': productId })));
-  state.products = groupProducts(state.productRows);
-  emit();
-  return r;
+  enqueue('saveProduct', { productId, rows });
+  return { ok: true, queued: true };
 }
 
 export async function deleteProduct(productId) {
-  const r = await callApi('deleteProduct', { productId });
-  if (!r.ok) return r;
-  state.productRows = state.productRows.filter((x) => x['제품ID'] !== productId);
-  state.products = groupProducts(state.productRows);
-  emit();
-  return r;
+  enqueue('deleteProduct', { productId });
+  return { ok: true, queued: true };
 }
 
+export async function addWeight(date, weight) {
+  const w = Number(weight);
+  if (!(w >= 20 && w <= 300)) return { ok: false, error: 'invalid_weight' };
+  const updated = state.weights.some((x) => x.date === date);
+  enqueue('addWeight', { date, weight: w });
+  return { ok: true, queued: true, weight: round1(w), updated };
+}
+
+/** 내 상황(체중·인바디) 저장. 빈칸으로 보낸 칸은 기존 값 유지 */
+export async function saveBody(item) {
+  const updated = state.body.some((x) => x['날짜'] === item['날짜']);
+  enqueue('saveBody', { item });
+  return { ok: true, queued: true, updated };
+}
+
+// 목표·프로필: 서버가 ID를 만들고 값을 검사하므로 바로 보내고 기다림 (자주 쓰지 않음)
 export async function saveProfile(items) {
   const r = await callApi('saveProfile', { items });
   if (!r.ok) return r;
@@ -126,35 +303,6 @@ export async function saveGoal(goal) {
   state.goals.forEach((g) => { if (g['상태'] === '진행') g['상태'] = '변경됨'; });
   state.goals.push({ ...goal, '목표ID': r.goalId, '상태': '진행' });
   state.closedGoalIds = [];
-  emit();
-  return r;
-}
-
-export async function addWeight(date, weight) {
-  const r = await callApi('addWeight', { date, weight });
-  if (!r.ok) return r;
-  setWeightLocal(date, r.weight);
-  const b = state.body.find((x) => x['날짜'] === date);
-  if (b) b['체중_kg'] = r.weight; else state.body.push({ '날짜': date, '체중_kg': r.weight });
-  emit();
-  return r;
-}
-
-function setWeightLocal(date, weight) {
-  state.weights = state.weights.filter((w) => w.date !== date)
-    .concat([{ date, weight }])
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
-}
-
-/** 내 상황(체중·인바디) 저장. 빈칸으로 보낸 칸은 기존 값 유지 */
-export async function saveBody(item) {
-  const r = await callApi('saveBody', { item });
-  if (!r.ok) return r;
-  let b = state.body.find((x) => x['날짜'] === item['날짜']);
-  if (!b) { b = { '날짜': item['날짜'] }; state.body.push(b); }
-  Object.entries(item).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined) b[k] = v; });
-  state.body.sort((a, c) => (a['날짜'] < c['날짜'] ? -1 : 1));
-  if (item['체중_kg'] !== '' && item['체중_kg'] != null) setWeightLocal(item['날짜'], Number(item['체중_kg']));
   emit();
   return r;
 }

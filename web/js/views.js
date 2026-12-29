@@ -87,6 +87,16 @@ function macroRow(m, s, target) {
   </div>`;
 }
 
+/** 시트로 아직 안 보낸 기록 수. 0이면 아무것도 안 보임 */
+function syncBadge() {
+  const n = store.pendingCount();
+  if (!n) return '';
+  const err = store.state.syncError;
+  return err
+    ? `<span class="sync warn" title="${esc(errorText(err))}">시트 저장 대기 ${n} · ${esc(errorText(err))}</span>`
+    : `<span class="sync">시트에 저장 중 ${n}</span>`;
+}
+
 export function renderToday(el) {
   const st = store.state;
   const today = localDateString();
@@ -107,6 +117,7 @@ export function renderToday(el) {
   el.innerHTML = `
     <header class="top">
       <h1 class="title">${esc(dateLabel(today))}</h1>
+      ${syncBadge()}
       <button type="button" class="icon-btn" data-act="records" aria-label="날짜별 기록 보기">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button>
     </header>
