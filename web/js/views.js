@@ -301,14 +301,17 @@ function renderMonth(el) {
     const marks = [
       pd && pd.kind === 'ovulation' ? '<i class="mk ov" title="배란 예정"></i>' : '',
       day.exercises.length ? '<i class="mk ex" title="운동"></i>' : '',
-      inbodyDays.has(d) ? '<i class="mk ib" title="인바디"></i>' : (weightDays.has(d) ? '<i class="mk wt" title="체중"></i>' : ''),
+      inbodyDays.has(d) ? '<i class="mk ib" title="인바디"></i>' : '',
     ].join('');
     const perCls = pd ? ` per-${pd.kind}${pd.kind !== 'ovulation' && pd.start === d ? ' per-first' : ''}${pd.kind !== 'ovulation' && pd.end === d ? ' per-last' : ''}` : '';
     const perText = pd ? { actual: ' 생리', predicted: ' 생리 예정', ovulation: ' 배란 예정' }[pd.kind] : '';
     cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}${perCls}" data-cal="${d}" ${future ? 'disabled' : ''}
-      aria-label="${esc(dateLabel(d))}${perText}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}">
+      aria-label="${esc(dateLabel(d))}${perText}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}${weightDays.has(d) ? ' 체중 기록' : ''}">
       <span class="cal-num">${Number(d.slice(8))}</span>
-      ${hasMeal && goalKcal ? kcalRing(kcal.sum, goalKcal, 'ring cal-ring') : `<span class="cal-ring blank">${hasMeal ? fmt(kcal.sum) : ''}</span>`}
+      <span class="cal-ring-wrap">
+        ${hasMeal && goalKcal ? kcalRing(kcal.sum, goalKcal, 'ring cal-ring') : `<span class="cal-ring blank">${hasMeal ? fmt(kcal.sum) : ''}</span>`}
+        ${weightDays.has(d) ? '<b class="wt-check" title="체중 기록">✓</b>' : ''}
+      </span>
       <span class="cal-marks">${marks}</span>
     </button>`);
   }
@@ -324,7 +327,9 @@ function renderMonth(el) {
       <div class="cal-head">${['일', '월', '화', '수', '목', '금', '토'].map((w) => `<span>${w}</span>`).join('')}</div>
       <div class="cal-grid">${cells.join('')}</div>
       ${loaded ? '' : '<p class="empty">불러오는 중…</p>'}
-      <p class="muted small cal-legend"><span class="mini-ring"></span> 목표 대비 먹은 칼로리 · <i class="mk ex"></i> 운동 · <i class="mk wt"></i> 체중 · <i class="mk ib"></i> 인바디${plan ? ` · <span class="lg per-a"></span> 생리 · <span class="lg per-p"></span> 예정${plan.settings.showOvulation ? ' · <i class="mk ov"></i> 배란 예정' : ''}` : ''}</p>
+      <details class="cal-help"><summary>표시 설명</summary>
+        <p class="muted small cal-legend"><span class="mini-ring"></span> 목표 대비 먹은 칼로리 · <b class="wt-check">✓</b> 체중 기록 · <i class="mk ex"></i> 운동 · <i class="mk ib"></i> 인바디${plan ? ` · <span class="lg per-a"></span> 생리 · <span class="lg per-p"></span> 예정${plan.settings.showOvulation ? ' · <i class="mk ov"></i> 배란 예정' : ''}` : ''}</p>
+      </details>
       ${st.period && st.period.error ? `<p class="hint">생리 트래커 시트를 읽지 못함 (${esc(st.period.error)}). 스크립트 속성 PERIOD_SHEET_ID 확인</p>` : ''}
       ${plan && plan.stats.avgCycle ? `<p class="muted small">평균 주기 ${fmt(plan.stats.avgCycle, 1)}일 (최근 ${plan.stats.count}주기, ±${fmt(plan.stats.stdev, 1)}일) · 생리 트래커 기준</p>` : ''}
     </section>

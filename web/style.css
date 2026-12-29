@@ -451,3 +451,13 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .lg { display: inline-block; width: 12px; height: 8px; border-radius: 3px; vertical-align: 0; }
 .lg.per-a { background: var(--period-bg); border: 1px solid var(--period); }
 .lg.per-p { border-top: 1.5px solid var(--period); border-bottom: 1.5px solid var(--period); }
+
+.cal-ring-wrap { position: relative; width: 28px; height: 28px; display: grid; place-items: center; }
+.cal-ring-wrap .wt-check { position: absolute; inset: 0; display: grid; place-items: center; }
+.wt-check { font-size: 0.7rem; font-weight: 800; color: var(--text); line-height: 1; }
+.cal-ring-wrap .cal-ring.blank:not(:empty) + .wt-check { inset: auto -4px -4px auto; font-size: 0.6rem; }
+.cal-help { margin-top: 8px; }
+.cal-help summary { font-size: 0.75rem; color: var(--muted); cursor: pointer; list-style: none; }
+.cal-help summary::-webkit-details-marker { display: none; }
+.cal-help summary::before { content: 'ⓘ '; }
+.cal-help .cal-legend { margin: 6px 0 0; }
