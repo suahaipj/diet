@@ -162,9 +162,9 @@ small, .small { font-size: 0.82rem; }
 .big { font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .big small { font-size: 0.95rem; font-weight: 600; }
 .ring { width: 72px; height: 72px; flex: none; }
-.ring circle { fill: none; stroke-width: 10; }
+.ring circle, .ring path { fill: none; stroke-width: 10; }
 .ring-bg { stroke: var(--ring-track); }
-.ring-fg { stroke: url(#ring-grad); stroke-linecap: round; transition: stroke-dasharray 0.4s; }
+.ring-fg { stroke: url(#ring-grad); stroke-linecap: round; }
 
 .macro + .macro { margin-top: 10px; }
 .macro-head { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; }

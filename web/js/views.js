@@ -59,16 +59,29 @@ function burnText(e) {
   return k !== null ? ` · 약 ${k}kcal` : '';
 }
 
+/**
+ * 칼로리 링: 먹은 비율만큼만 호(arc)로 칠함. 안 먹은 부분은 바탕 원만 보임.
+ * iPhone Safari에서 stroke-dasharray 방식이 어긋나는 일이 있어 호를 직접 그림.
+ */
 function kcalRing(eaten, goal) {
   const r = 26;
-  const c = 2 * Math.PI * r;
   const p = pct(eaten, goal) / 100;
-  return `<svg class="ring" viewBox="0 0 64 64" aria-hidden="true">
+  const pt = (f) => {
+    const t = 2 * Math.PI * f - Math.PI / 2; // 12시 방향에서 시계 방향
+    return `${(32 + r * Math.cos(t)).toFixed(2)} ${(32 + r * Math.sin(t)).toFixed(2)}`;
+  };
+  let arc = '';
+  if (p >= 0.999) {
+    arc = `<circle cx="32" cy="32" r="${r}" class="ring-fg"/>`;
+  } else if (p > 0.005) {
+    arc = `<path d="M ${pt(0)} A ${r} ${r} 0 ${p > 0.5 ? 1 : 0} 1 ${pt(p)}" class="ring-fg"/>`;
+  }
+  return `<svg class="ring" viewBox="0 0 64 64" role="img" aria-label="목표의 ${Math.round(p * 100)}% 먹음">
     <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" style="stop-color:var(--ring-a)"/><stop offset="1" style="stop-color:var(--ring-b)"/>
     </linearGradient></defs>
     <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
-    <circle cx="32" cy="32" r="${r}" class="ring-fg" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>
+    ${arc}
   </svg>`;
 }
 
