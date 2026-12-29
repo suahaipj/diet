@@ -1,0 +1,10 @@
+{
+  "name": "식단·운동 기록",
+  "short_name": "기록",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f2f7",
+  "theme_color": "#f2f2f7"
+}

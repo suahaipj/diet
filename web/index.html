@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="기록">
+  <meta name="referrer" content="no-referrer">
+  <title>식단·운동 기록</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>식단·운동 기록</h1>
+
+    <section id="weight-view" class="card" hidden>
+      <h2>체중 기록</h2>
+      <form id="weight-form">
+        <label>날짜
+          <input type="date" id="weight-date" required>
+        </label>
+        <label>체중 (kg)
+          <input type="number" id="weight-kg" inputmode="decimal" step="0.1" min="20" max="300" required>
+        </label>
+        <button type="submit" class="primary">저장</button>
+      </form>
+      <p id="weight-status" class="status" role="status" aria-live="polite"></p>
+
+      <h3>최근 기록</h3>
+      <ul id="weight-list" class="list"></ul>
+    </section>
+
+    <section id="settings-view" class="card">
+      <h2>연결 설정</h2>
+      <form id="settings-form">
+        <label>Apps Script 웹앱 주소
+          <input type="url" id="api-url" placeholder="https://script.google.com/macros/s/.../exec"
+                 autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        </label>
+        <label>비밀번호
+          <input type="password" id="api-password" autocomplete="current-password" required>
+        </label>
+        <p class="hint">주소와 비밀번호는 이 기기 브라우저에만 저장됨.</p>
+        <button type="submit" class="primary">저장하고 연결 확인</button>
+      </form>
+      <p id="settings-status" class="status" role="status" aria-live="polite"></p>
+
+      <div class="tools">
+        <button type="button" id="ping-btn">응답 시간 측정 (5회)</button>
+        <button type="button" id="forget-btn" class="danger">이 기기에서 설정 지우기</button>
+      </div>
+      <p id="ping-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <button type="button" id="toggle-settings" class="link">연결 설정</button>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
