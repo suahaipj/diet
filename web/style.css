@@ -160,7 +160,9 @@ small, .small { font-size: 0.82rem; }
   background: var(--card-bg); border: 1px solid var(--line); font-size: 0.95rem;
 }
 
-.kcal-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.kcal-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.kcal-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kcal-more { flex-basis: 100%; margin-top: -4px; font-size: 0.8rem; color: var(--muted); text-align: center; }
 .kcal-card p { margin: 2px 0 0; }
 .label { font-size: 0.88rem; font-weight: 600; color: var(--muted); }
 .big { font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -564,3 +566,21 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .mc-stat { display: flex; flex-direction: column; min-width: 0; }
 .mc-stat .k { color: var(--muted); font-size: 0.72rem; }
 .mc-stat .v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* 홈: 먹은 음식 펼침 (영양소 카드와 같은 색 점·숫자 열) */
+.eaten { padding-top: 10px; padding-bottom: 6px; }
+.eaten-head, .eaten-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 48px); gap: 0 2px; align-items: center; }
+.eaten-head { font-size: 0.66rem; color: var(--muted); padding-bottom: 4px; }
+.eaten-head span { display: flex; align-items: center; justify-content: flex-end; gap: 3px; white-space: nowrap; }
+.eaten-head .dot { width: 6px; height: 6px; }
+.eaten-group + .eaten-group { margin-top: 6px; }
+.eaten-meal { display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 700; padding: 6px 0 2px; border-bottom: 1px solid var(--line); }
+.eaten-row {
+  width: 100%; min-height: 44px; padding: 6px 0; background: none; border: none; border-bottom: 1px solid var(--line);
+  font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+.eaten-group .eaten-row:last-child { border-bottom: none; }
+.eaten-name { display: flex; flex-direction: column; min-width: 0; }
+.eaten-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.92rem; }
+.eaten-name small { font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eaten-v { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.85rem; }

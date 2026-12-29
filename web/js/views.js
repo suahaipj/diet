@@ -2,7 +2,7 @@
 import {
   NUTRIENTS, MEALS, sumNutrients, totalMinutes, ingredientTotals, toNum,
   daysBetween, addDays, localDateString, localTimeString, estimateBurn, weightOn,
-  periodPlan, periodDay, periodLine, workDayOf, isNightMode, setNightMode,
+  periodPlan, periodDay, periodLine, workDayOf, isNightMode, setNightMode, realDateFor,
 } from './calc.js';
 import { esc, fmt, dateLabel, shortDate, toast, busy } from './ui.js';
 import * as store from './store.js';
@@ -12,6 +12,8 @@ import {
 } from './forms.js';
 
 // 탄·단·지·당류 고정색. 강조색(청록)과 겹치지 않게 함. 색 이름은 style.css 변수
+let todayMealsOpen = false; // 홈의 남은 칼로리를 눌러 먹은 음식을 펼쳤는지
+
 const MACROS = [
   { key: '탄수화물_g', name: '탄수화물', color: 'var(--c-carb)' },
   { key: '단백질_g', name: '단백질', color: 'var(--c-protein)' },
@@ -86,6 +88,28 @@ function kcalRing(eaten, goal, cls = 'ring') {
     <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
     ${arc}
   </svg>`;
+}
+
+/** 홈: 오늘 먹은 음식을 끼니별로. 음식마다 kcal과 탄·단·지·당(영양소 카드와 같은 색 점) */
+function eatenList(meals) {
+  if (!meals.length) return '<section class="card eaten"><p class="empty">오늘 먹은 음식 없음</p></section>';
+  const val = (v) => (v === '' || v === null || v === undefined ? '—' : fmt(v));
+  return `<section class="card eaten" aria-label="오늘 먹은 음식">
+    <div class="eaten-head" aria-hidden="true"><span></span>${MACROS.map((m) => `<span><i class="dot" style="background:${m.color}"></i>${m.name}</span>`).join('')}</div>
+    ${MEALS.concat(['기타']).map((ml) => {
+      const list = meals.filter((x) => (MEALS.includes(x['끼니']) ? x['끼니'] : '기타') === ml);
+      if (!list.length) return '';
+      const k = sumNutrients(list)['칼로리_kcal'];
+      return `<div class="eaten-group">
+        <div class="eaten-meal"><span>${ml}</span><span class="muted">${sv(k)} kcal</span></div>
+        ${list.map((x) => `<button type="button" class="eaten-row" data-edit-meal="${esc(x['기록ID'])}">
+          <span class="eaten-name"><span class="nm">${esc(x['음식명'])}</span>
+            <small class="muted">${x['분량_g'] !== '' && x['분량_g'] != null ? `${fmt(x['분량_g'])}g · ` : ''}${val(x['칼로리_kcal'])} kcal</small></span>
+          ${MACROS.map((m) => `<span class="eaten-v">${val(x[m.key])}</span>`).join('')}
+        </button>`).join('')}
+      </div>`;
+    }).join('')}
+  </section>`;
 }
 
 function macroRow(m, s, target) {
@@ -172,14 +196,16 @@ export function renderToday(el) {
     </div>
 
     ${goal ? `
-    <section class="card kcal-card" aria-label="칼로리">
+    <section class="card kcal-card" role="button" tabindex="0" data-act="toggle-meals" aria-expanded="${todayMealsOpen}" aria-label="칼로리. 눌러서 먹은 음식 ${todayMealsOpen ? '접기' : '보기'}">
       <div>
         <h3 class="label">남은 칼로리</h3>
         <p class="big">${left >= 0 ? fmt(left) : fmt(-left)}<small> kcal${left < 0 ? ' 넘음' : ''}</small></p>
         <p class="muted">목표 ${fmt(goalKcal)} · 먹음 ${sv(s['칼로리_kcal'])}${s['칼로리_kcal'].missing ? ` <small>(빈칸 ${s['칼로리_kcal'].missing}개)</small>` : ''}</p>
       </div>
       ${kcalRing(eaten, goalKcal)}
+      <span class="kcal-more" aria-hidden="true">먹은 음식 ${d.meals.length}개 ${todayMealsOpen ? '▴' : '▾'}</span>
     </section>
+    ${todayMealsOpen ? eatenList(d.meals) : ''}
     <section class="card" aria-label="영양소">
       ${MACROS.map((m) => macroRow(m, s, goal[m.key])).join('')}
     </section>` : `
@@ -229,6 +255,9 @@ export function renderToday(el) {
 }
 
 export function bindToday(el) {
+  el.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-act="toggle-meals"]')) { e.preventDefault(); e.target.click(); }
+  });
   el.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-act]');
     if (act) {
@@ -237,6 +266,13 @@ export function bindToday(el) {
       if (a === 'exercise') openExerciseForm({ date: localDateString() });
       if (a === 'supps') openSupplementManager();
       if (a === 'records') document.querySelector('.tabbar [data-tab="records"]').click();
+      if (a === 'toggle-meals') { todayMealsOpen = !todayMealsOpen; renderToday(el); return; }
+    }
+    const em = e.target.closest('[data-edit-meal]');
+    if (em) {
+      const rec = store.day(localDateString()).meals.find((x) => x['기록ID'] === em.dataset.editMeal);
+      if (rec) openMealForm({ existing: rec });
+      return;
     }
     const ex = e.target.closest('[data-edit-ex]');
     if (ex) {
@@ -250,7 +286,7 @@ export function bindToday(el) {
       const r = await busy(sp, () => (log
         ? store.deleteRecord('영양제기록', log['기록ID'])
         : store.saveRecord('영양제기록', {
-          '기록ID': store.newId('S'), '일시': `${today} ${localTimeString()}`, '제품ID': sp.dataset.supp, '수량': 1,
+          '기록ID': store.newId('S'), '일시': `${realDateFor(today, localTimeString())} ${localTimeString()}`, '제품ID': sp.dataset.supp, '수량': 1,
         })));
       if (!r.ok) toast(errorText(r), 'error');
     }
@@ -284,8 +320,8 @@ export function resetRecords() {
 
 function modeSeg() {
   return `<div class="range-seg mode-seg" role="group" aria-label="보기 방식">
-    <button type="button" data-mode="day" class="${recordsMode === 'day' ? 'on' : ''}" aria-pressed="${recordsMode === 'day'}">일</button>
     <button type="button" data-mode="month" class="${recordsMode === 'month' ? 'on' : ''}" aria-pressed="${recordsMode === 'month'}">월</button>
+    <button type="button" data-mode="day" class="${recordsMode === 'day' ? 'on' : ''}" aria-pressed="${recordsMode === 'day'}">일</button>
   </div>`;
 }
 
