@@ -12,6 +12,20 @@ import {
 } from './forms.js';
 
 // 탄·단·지·당류 고정색. 강조색(청록)과 겹치지 않게 함. 색 이름은 style.css 변수
+/**
+ * 새로고침: 앱을 껐다 켜도 옛 화면이 남을 때 씀. 이 페이지가 받은 파일(화면 코드·스타일)을
+ * 브라우저 저장본 대신 서버에서 다시 받은 뒤 페이지를 다시 엶. 보낼 기록(대기열)은 그대로 남음
+ */
+async function hardRefresh(btn) {
+  btn.disabled = true;
+  btn.classList.add('spin');
+  const own = (u) => { try { return new URL(u).origin === location.origin; } catch (e) { return false; } };
+  const urls = new Set([location.href.split('#')[0], new URL('index.html', location.href).href]);
+  performance.getEntriesByType('resource').forEach((r) => { if (own(r.name) && !r.name.includes('/exec')) urls.add(r.name); });
+  await Promise.all([...urls].map((u) => fetch(u, { cache: 'reload' }).catch(() => null)));
+  location.reload();
+}
+
 let todayMealsOpen = false; // 홈의 남은 칼로리를 눌러 먹은 음식을 펼쳤는지
 
 const MACROS = [
@@ -185,8 +199,12 @@ export function renderToday(el) {
     <header class="top">
       <h1 class="title">${esc(dateLabel(today))}</h1>
       ${syncBadge()}
-      <button type="button" class="icon-btn" data-act="records" aria-label="날짜별 기록 보기">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button>
+      <div class="top-actions">
+        <button type="button" class="icon-btn" data-act="refresh" aria-label="새로고침 (최신 화면과 기록 받기)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button>
+        <button type="button" class="icon-btn" data-act="records" aria-label="날짜별 기록 보기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button>
+      </div>
     </header>
 
     ${(() => { const pl = periodLine(periodPlan(st.period, today), today); return pl ? `<p class="period-line"><i class="mk per"></i>${esc(pl)}</p>` : ''; })()}
@@ -266,6 +284,7 @@ export function bindToday(el) {
       if (a === 'exercise') openExerciseForm({ date: localDateString() });
       if (a === 'supps') openSupplementManager();
       if (a === 'records') document.querySelector('.tabbar [data-tab="records"]').click();
+      if (a === 'refresh') { hardRefresh(act); return; }
       if (a === 'toggle-meals') { todayMealsOpen = !todayMealsOpen; renderToday(el); return; }
     }
     const em = e.target.closest('[data-edit-meal]');
