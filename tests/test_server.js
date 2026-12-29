@@ -244,6 +244,28 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
     assert.strictEqual(env.call('saveBody', { item: { '날짜': '2026-12-31', '기초대사량_kcal': 200 } }).error, 'invalid_number');
     assert.strictEqual(dataRows(env, BODY).length, 2);
   });
+  t('하루 메모: 저장·고침·지우기, 체중은 그대로', () => {
+    assert.strictEqual(env.call('saveMemo', { date: '2026-12-28', memo: '가짜 메모: 회식' }).updated, true);
+    const row = dataRows(env, BODY)[0];
+    assert.strictEqual(col(env, BODY, '메모', row), '가짜 메모: 회식');
+    assert.strictEqual(col(env, BODY, '체중_kg', row), 74);
+    env.call('saveMemo', { date: '2026-12-28', memo: '' });
+    assert.strictEqual(col(env, BODY, '메모', dataRows(env, BODY)[0]), '');
+    assert.strictEqual(col(env, BODY, '체중_kg', dataRows(env, BODY)[0]), 74);
+    assert.strictEqual(env.call('saveMemo', { date: '2026-12-29', memo: '' }).updated, false);
+    assert.strictEqual(dataRows(env, BODY).length, 2, '빈 메모는 새 줄을 만들지 않음');
+    assert.strictEqual(env.call('saveMemo', { date: '2026-13-01', memo: 'x' }).error, 'invalid_date');
+    assert.strictEqual(env.call('saveMemo', { date: '2026-12-29', memo: '=수식' }).ok, true);
+    const memoRow = dataRows(env, BODY).find((r) => col(env, BODY, '날짜', r) === '2026-12-29');
+    assert.strictEqual(col(env, BODY, '메모', memoRow), "'=수식", '수식으로 읽히지 않게 함');
+    assert.strictEqual(col(env, BODY, '체중_kg', memoRow), '', '메모만 있는 날은 체중 빈칸');
+  });
+  t('load: 메모만 있는 날은 체중 목록에 안 들어감', () => {
+    const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
+    assert.ok(!r.weights.some((w) => w.date === '2026-12-29'));
+    assert.strictEqual(env.call('saveMemo', { date: '2026-12-29', memo: '' }).removed, true, '메모만 있던 줄은 지움');
+    assert.strictEqual(dataRows(env, BODY).length, 2);
+  });
   t('load: body 전체와 체중 목록', () => {
     const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
     assert.strictEqual(r.body.length, 2);

@@ -112,6 +112,8 @@ function handleRequest_(e) {
       return withLock_(() => saveProfile_(req.items));
     case 'saveBody':
       return withLock_(() => saveBody_(req.item));
+    case 'saveMemo':
+      return withLock_(() => saveMemo_(req.date, req.memo));
     case 'saveGoal':
       return withLock_(() => saveGoal_(req.goal, req.today));
     case 'uploadTest':
@@ -314,6 +316,29 @@ function saveBody_(item) {
   }
   appendRows_(t, [row]);
   return { ok: true, updated: false, date: row['날짜'] };
+}
+
+/**
+ * 하루 메모: 내 상황 탭의 메모 칸에 저장함. 빈 값이면 메모를 지움(체중·인바디 값은 그대로).
+ * 그 날짜 줄이 없고 메모도 비었으면 아무것도 하지 않음. 메모만 있던 줄을 비우면 줄을 지움.
+ */
+function saveMemo_(date, memo) {
+  if (!isValidDate_(date)) fail_('invalid_date', '날짜');
+  const text = cleanText_(memo === undefined || memo === null ? '' : String(memo).trim());
+  const t = readTab_(BODY_TAB);
+  const found = t.rows.find((r) => r['날짜'] === date);
+  if (found) {
+    // 메모를 지웠고 체중·인바디 값도 없는 줄이면 줄째 지움
+    if (!text && BODY_FIELDS.every((k) => k === '메모' || found[k] === '' || found[k] === null)) {
+      t.sheet.deleteRow(found._row);
+      return { ok: true, updated: true, removed: true, date: date };
+    }
+    writeRowAt_(t, found._row, { '날짜': date, '메모': text });
+    return { ok: true, updated: true, date: date };
+  }
+  if (!text) return { ok: true, updated: false, date: date };
+  appendRows_(t, [{ '날짜': date, '메모': text }]);
+  return { ok: true, updated: false, date: date };
 }
 
 /**
