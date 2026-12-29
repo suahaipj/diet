@@ -9,7 +9,7 @@ import {
   renderCoach, renderGoal, bindGoal,
 } from './views.js';
 import {
-  openMealForm, openExerciseForm, openWeightForm, openGoalForm,
+  openMealForm, openExerciseForm, openWeightForm, openGoalForm, openBodyForm,
   settingsFormHtml, bindSettingsForm, openSettingsSheet,
 } from './forms.js';
 
@@ -78,6 +78,7 @@ function openAddMenu() {
       <button type="button" class="add-btn" data-add="exercise"><span aria-hidden="true">🏃</span>운동</button>
       <button type="button" class="add-btn" data-add="weight"><span aria-hidden="true">⚖️</span>체중</button>
       <button type="button" class="add-btn" data-add="supps"><span aria-hidden="true">💊</span>영양제 체크</button>
+      <button type="button" class="add-btn" data-add="inbody"><span aria-hidden="true">📊</span>인바디</button>
     </div>
     <p class="hint">사진·채팅 기록은 3단계에서 추가됨</p>`, (sheet, close) => {
     sheet.addEventListener('click', (e) => {
@@ -89,6 +90,7 @@ function openAddMenu() {
       if (b.dataset.add === 'exercise') openExerciseForm({ date });
       if (b.dataset.add === 'weight') openWeightForm(date);
       if (b.dataset.add === 'supps') show('today');
+      if (b.dataset.add === 'inbody') openBodyForm(date);
     });
   });
 }

@@ -38,6 +38,9 @@ if (process.argv.includes('--seed')) {
   call('saveRecords', { tab: '운동', records: [
     { '기록ID': 'E-seed1', '일시': `${today} 07:00`, '종목': '스쿼트', '부위': '하체', '세트': 3, '횟수': 12, '무게_kg': 20 },
   ] });
+  const ago = (n) => { const x = new Date(d.getTime() - n * 86400000); return `${x.getFullYear()}-${p2(x.getMonth() + 1)}-${p2(x.getDate())}`; };
+  call('saveBody', { item: { '날짜': ago(40), '체중_kg': 75.8, '골격근량_kg': 31.5, '체지방량_kg': 16.8, '체지방률_%': 22.1, '기초대사량_kcal': 1630, '내장지방레벨': 7 } });
+  call('saveBody', { item: { '날짜': ago(5), '체중_kg': 74.1, '골격근량_kg': 32.0, '체지방량_kg': 15.4, '체지방률_%': 20.8, '기초대사량_kcal': 1652, '내장지방레벨': 6 } });
   for (let i = 20; i >= 1; i -= 3) {
     const w = new Date(d.getTime() - i * 86400000);
     call('addWeight', { date: `${w.getFullYear()}-${p2(w.getMonth() + 1)}-${p2(w.getDate())}`, weight: 75 - (20 - i) * 0.08 });

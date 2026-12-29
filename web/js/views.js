@@ -1,13 +1,13 @@
 // 탭 화면 4개: 오늘, 기록, 코치, 목표.
 import {
   NUTRIENTS, MEALS, sumNutrients, totalMinutes, ingredientTotals, toNum,
-  daysBetween, addDays, localDateString, localTimeString,
+  daysBetween, addDays, localDateString, localTimeString, estimateBurn, weightOn,
 } from './calc.js';
 import { esc, fmt, dateLabel, shortDate, toast, busy } from './ui.js';
 import * as store from './store.js';
 import { errorText } from './api.js';
 import {
-  openMealForm, openExerciseForm, openSupplementManager, openGoalForm, openWeightForm,
+  openMealForm, openExerciseForm, openSupplementManager, openGoalForm, openWeightForm, openBodyForm,
 } from './forms.js';
 
 // 탄·단·지·당류 고정색. 강조색(청록)과 겹치지 않게 함. 색 이름은 style.css 변수
@@ -43,6 +43,20 @@ function exerciseDetail(e) {
   if (toNum(e['시간_분']) !== null) parts.push(`${fmt(e['시간_분'])}분`);
   if (toNum(e['거리_km']) !== null) parts.push(`${fmt(e['거리_km'], 2)}km`);
   return parts.join(' · ');
+}
+
+/** 하루 운동 소모 칼로리 추정 합계 (모르는 운동은 빼고 셈) */
+function burnTotal(exercises, date) {
+  const w = weightOn(store.state.weights, date);
+  let sum = 0;
+  let known = 0;
+  exercises.forEach((e) => { const k = estimateBurn(e, w); if (k !== null) { sum += k; known++; } });
+  return known ? sum : null;
+}
+
+function burnText(e) {
+  const k = estimateBurn(e, weightOn(store.state.weights, e['일시'].slice(0, 10)));
+  return k !== null ? ` · 약 ${k}kcal` : '';
 }
 
 function kcalRing(eaten, goal) {
@@ -120,10 +134,11 @@ export function renderToday(el) {
     <section class="card" aria-label="오늘 운동">
       <div class="card-head">
         <h3>오늘 운동${totalMinutes(d.exercises) ? ` <span class="muted">${fmt(totalMinutes(d.exercises))}분</span>` : ''}</h3>
+        ${burnTotal(d.exercises, today) !== null ? `<span class="muted small">약 ${fmt(burnTotal(d.exercises, today))}kcal 소모 (추정)</span>` : ''}
       </div>
       ${d.exercises.length ? `<ul class="list compact">${d.exercises.map((e) => `
         <li><button type="button" class="list-btn" data-edit-ex="${esc(e['기록ID'])}">
-          <span>${esc(e['종목'])} <small class="muted">${esc(exerciseDetail(e))}</small></span></button></li>`).join('')}</ul>`
+          <span>${esc(e['종목'])} <small class="muted">${esc(exerciseDetail(e) + burnText(e))}</small></span></button></li>`).join('')}</ul>`
         : '<p class="empty">오늘 운동 기록 없음</p>'}
       <div class="card-foot"><button type="button" class="btn small" data-act="exercise">+ 운동 추가</button></div>
     </section>
@@ -238,7 +253,7 @@ export function renderRecords(el) {
       <div class="card-head"><h3>운동</h3><button type="button" class="btn small" data-add="exercise">+ 추가</button></div>
       ${d.exercises.length ? `<ul class="list compact">${d.exercises.map((x) => `
         <li><button type="button" class="list-btn" data-ex="${esc(x['기록ID'])}">
-          <span>${esc(x['종목'])}${x['부위'] ? ` <span class="tag">${esc(x['부위'])}</span>` : ''} <small class="muted">${esc(exerciseDetail(x))}</small></span>
+          <span>${esc(x['종목'])}${x['부위'] ? ` <span class="tag">${esc(x['부위'])}</span>` : ''} <small class="muted">${esc(exerciseDetail(x) + burnText(x))}</small></span>
           <small class="muted">${esc(x['일시'].slice(11))}</small></button></li>`).join('')}</ul>`
         : '<p class="empty">운동 기록 없음</p>'}
     </section>
@@ -338,6 +353,33 @@ function weightChart(weights, goal) {
   ${goal ? '<p class="muted small">점선: 시작 체중에서 목표 체중까지 계획선</p>' : '<p class="muted small">최근 60일</p>'}`;
 }
 
+const INBODY_KEYS = [
+  { key: '체지방률_%', name: '체지방률', unit: '%', digits: 1 },
+  { key: '골격근량_kg', name: '골격근량', unit: 'kg', digits: 1 },
+  { key: '체지방량_kg', name: '체지방량', unit: 'kg', digits: 1 },
+  { key: '기초대사량_kcal', name: '기초대사량', unit: 'kcal', digits: 0 },
+  { key: '내장지방레벨', name: '내장지방', unit: '', digits: 0 },
+];
+
+function inbodyCard(body) {
+  const rows = body.filter((r) => INBODY_KEYS.some((k) => toNum(r[k.key]) !== null));
+  const last = rows[rows.length - 1];
+  const prev = rows[rows.length - 2];
+  return `<section class="card">
+    <div class="card-head"><h3>인바디</h3><button type="button" class="btn small" data-act="inbody">+ 인바디 입력</button></div>
+    ${last ? `<p class="muted small">최근 측정 ${esc(last['날짜'])}${prev ? ` · 이전 ${esc(prev['날짜'])}와 비교` : ''}</p>
+      <dl class="kv">${INBODY_KEYS.filter((k) => toNum(last[k.key]) !== null).map((k) => {
+        const now = toNum(last[k.key]);
+        const before = prev ? toNum(prev[k.key]) : null;
+        const diff = before !== null ? Math.round((now - before) * 10) / 10 : null;
+        return `<div><dt>${k.name}</dt><dd>${fmt(now, k.digits)}${k.unit ? ' ' + k.unit : ''}
+          ${diff !== null && diff !== 0 ? `<small class="muted">${diff > 0 ? '▲' : '▼'} ${fmt(Math.abs(diff), k.digits)}</small>` : ''}</dd></div>`;
+      }).join('')}</dl>
+      ${toNum(last['기초대사량_kcal']) !== null ? '<p class="muted small">목표 칼로리 계산에 이 기초대사량을 씀</p>' : ''}`
+      : '<p class="empty">인바디 기록 없음. 바이오그램 앱 값을 옮겨 적으면 목표 계산에 기초대사량을 씀</p>'}
+  </section>`;
+}
+
 export function renderGoal(el) {
   const st = store.state;
   const goal = store.activeGoal();
@@ -381,6 +423,7 @@ export function renderGoal(el) {
       <div class="card-head"><h3>체중 추세</h3>${goal ? '' : '<button type="button" class="btn small" data-act="weight">체중 기록</button>'}</div>
       ${weightChart(st.weights, goal)}
     </section>
+    ${inbodyCard(st.body)}
     <section class="card">
       <h3>지난 목표</h3>
       ${past.length ? `<ul class="list compact">${past.map((g) => {
@@ -409,6 +452,7 @@ export function bindGoal(el, { openSettings }) {
     const a = act.dataset.act;
     if (a === 'new-goal' || a === 'edit-goal') openGoalForm();
     if (a === 'weight') openWeightForm();
+    if (a === 'inbody') openBodyForm();
     if (a === 'supps') openSupplementManager();
     if (a === 'settings') openSettings();
   });

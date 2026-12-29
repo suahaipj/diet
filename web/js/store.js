@@ -10,6 +10,7 @@ export const state = {
   productRows: [],
   products: [],
   weights: [],
+  body: [],            // 내 상황(체중·인바디) 전체
   days: new Map(),     // 날짜 → { meals, exercises, suppLogs }
   loaded: new Set(),   // 불러온 날짜
   closedGoalIds: [],   // 이번 실행에서 자동으로 닫힌 목표
@@ -44,6 +45,7 @@ export async function load(from, to) {
   state.productRows = r.products || [];
   state.products = groupProducts(state.productRows);
   state.weights = r.weights || [];
+  state.body = r.body || [];
   if (r.closedGoalIds && r.closedGoalIds.length) state.closedGoalIds = r.closedGoalIds;
   for (let d = from; d <= to; d = addDays(d, 1)) {
     state.days.set(d, { meals: [], exercises: [], suppLogs: [] });
@@ -131,9 +133,28 @@ export async function saveGoal(goal) {
 export async function addWeight(date, weight) {
   const r = await callApi('addWeight', { date, weight });
   if (!r.ok) return r;
+  setWeightLocal(date, r.weight);
+  const b = state.body.find((x) => x['날짜'] === date);
+  if (b) b['체중_kg'] = r.weight; else state.body.push({ '날짜': date, '체중_kg': r.weight });
+  emit();
+  return r;
+}
+
+function setWeightLocal(date, weight) {
   state.weights = state.weights.filter((w) => w.date !== date)
-    .concat([{ date, weight: r.weight }])
+    .concat([{ date, weight }])
     .sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+/** 내 상황(체중·인바디) 저장. 빈칸으로 보낸 칸은 기존 값 유지 */
+export async function saveBody(item) {
+  const r = await callApi('saveBody', { item });
+  if (!r.ok) return r;
+  let b = state.body.find((x) => x['날짜'] === item['날짜']);
+  if (!b) { b = { '날짜': item['날짜'] }; state.body.push(b); }
+  Object.entries(item).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined) b[k] = v; });
+  state.body.sort((a, c) => (a['날짜'] < c['날짜'] ? -1 : 1));
+  if (item['체중_kg'] !== '' && item['체중_kg'] != null) setWeightLocal(item['날짜'], Number(item['체중_kg']));
   emit();
   return r;
 }

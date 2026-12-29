@@ -83,5 +83,48 @@ t('영양제: 같은 성분 합계', () => {
   assert.strictEqual(totals[1].name, '아연');
 });
 
+t('인바디 기초대사량이 있으면 공식 대신 씀', () => {
+  const body = [
+    { '날짜': '2026-10-01', '기초대사량_kcal': 1600 },
+    { '날짜': '2026-12-20', '기초대사량_kcal': 1650 },
+    { '날짜': '2026-12-28', '체중_kg': 74, '기초대사량_kcal': null },
+  ];
+  const ib = C.latestInbody(body);
+  assert.strictEqual(ib['날짜'], '2026-12-20');
+  const g = C.computeGoal({ profile, startWeight: 75, targetWeight: 72, startDate: '2026-12-30', endDate: '2027-03-31',
+    measuredBmr: { value: 1650, date: '2026-12-20' }, today: '2026-12-30' });
+  assert.strictEqual(g.bmr, 1650);
+  assert.strictEqual(g.bmrSource, 'inbody');
+  // 1650*1.375 = 2268.75 - 253.8 = 2014.9 → 2010
+  assert.strictEqual(g.kcal, 2010);
+});
+t('인바디가 있으면 성별·키·생년 없이도 계산', () => {
+  const g = C.computeGoal({ profile: { '활동량': '보통 (주 3~5회 운동)' }, startWeight: 75, targetWeight: 72, startDate: '2026-12-30', endDate: '2027-03-31',
+    measuredBmr: { value: 1650, date: '2026-12-20' }, today: '2026-12-30' });
+  assert.ok(g.ok);
+});
+t('90일 넘은 인바디는 공식으로 계산하고 안내', () => {
+  const g = C.computeGoal({ profile, startWeight: 75, targetWeight: 72, startDate: '2026-12-30', endDate: '2027-03-31',
+    measuredBmr: { value: 1500, date: '2026-08-01' }, today: '2026-12-30' });
+  assert.strictEqual(g.bmrSource, 'formula');
+  assert.strictEqual(g.bmr, 1699);
+  assert.ok(g.warnings.some((w) => w.includes('새로 측정')));
+});
+
+t('운동 소모 칼로리 추정', () => {
+  // 걷기 3.5 MET × 70kg × 0.5h = 122.5 → 123
+  assert.strictEqual(C.estimateBurn({ '종목': '걷기', '시간_분': 30 }, 70), 123);
+  // 스쿼트 3세트 → 6분, 3.8 × 70 × 0.1 = 26.6 → 27
+  assert.strictEqual(C.estimateBurn({ '종목': '스쿼트', '세트': 3, '횟수': 12 }, 70), 27);
+  // 프리셋에 없는 유산소 30분: 5.0 × 70 × 0.5 = 175
+  assert.strictEqual(C.estimateBurn({ '종목': '등산', '부위': '유산소', '시간_분': 30 }, 70), 175);
+  assert.strictEqual(C.estimateBurn({ '종목': '걷기' }, 70), null);
+  assert.strictEqual(C.estimateBurn({ '종목': '걷기', '시간_분': 30 }, null), null);
+  const ws = [{ date: '2026-12-01', weight: 75 }, { date: '2026-12-20', weight: 73 }];
+  assert.strictEqual(C.weightOn(ws, '2026-12-25'), 73);
+  assert.strictEqual(C.weightOn(ws, '2026-12-10'), 75);
+  assert.strictEqual(C.weightOn(ws, '2026-11-01'), 75);
+});
+
 console.log(`\n${pass}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

@@ -238,6 +238,14 @@ input::placeholder { color: var(--muted); opacity: 0.7; }
 .seg input:checked + span { background: var(--surface); color: var(--text); font-weight: 700; box-shadow: var(--card-shadow); }
 .seg input:focus-visible + span { outline: 2px solid var(--accent); }
 
+/* 운동 프리셋 */
+.presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn {
+  font: inherit; font-size: 0.85rem; min-height: 36px; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer;
+}
+.chip-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
+
 /* ---------- 버튼 ---------- */
 .btn {
   font: inherit; font-size: 0.95rem; min-height: 44px; padding: 8px 16px;

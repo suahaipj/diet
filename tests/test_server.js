@@ -6,6 +6,7 @@ const { createGasEnv } = require('./gas_mock');
 
 const CODE = [path.join(__dirname, '..', 'apps-script', 'Code.gs')];
 const PW = 'test-pw-가짜';
+const BODY = '내 상황';
 const props = { APP_PASSWORD: PW, SHEET_ID: 'fake-id' };
 
 let pass = 0;
@@ -36,7 +37,7 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
   const env = fresh();
   t('setupSheets가 탭 8개와 머리글을 만듦', () => {
     assert.deepStrictEqual(Object.keys(env.sheets).sort(),
-      ['단축', '목표', '식단', '영양제기록', '영양제목록', '운동', '체중', '프로필'].sort());
+      ['내 상황', '단축', '목표', '식단', '영양제기록', '영양제목록', '운동', '프로필'].sort());
     assert.strictEqual(header(env, '식단').length, 18);
   });
   t('setupSheets 재실행 시 기존 데이터 유지', () => {
@@ -52,12 +53,12 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
   t('체중 저장·같은 날짜 수정', () => {
     assert.strictEqual(env.call('addWeight', { date: '2026-12-30', weight: 70.25 }).weight, 70.3);
     assert.strictEqual(env.call('addWeight', { date: '2026-12-30', weight: 69.8 }).updated, true);
-    assert.strictEqual(dataRows(env, '체중').length, 1);
+    assert.strictEqual(dataRows(env, BODY).length, 1);
   });
   t('시트에서 직접 넣은 날짜 셀도 같은 날로 인식', () => {
-    env.sheets['체중'].rows.push([new Date('2026-12-29T00:00:00Z'), 71]);
+    env.sheets[BODY].rows.push([new Date('2026-12-29T00:00:00Z'), 71]);
     assert.strictEqual(env.call('addWeight', { date: '2026-12-29', weight: 70.9 }).updated, true);
-    assert.strictEqual(dataRows(env, '체중').length, 2);
+    assert.strictEqual(dataRows(env, BODY).length, 2);
   });
   t('잘못된 체중 거부', () => {
     assert.strictEqual(env.call('addWeight', { date: '2026-02-30', weight: 70 }).error, 'invalid_date');
@@ -213,6 +214,64 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
   });
   t('지난 목표는 지우지 않고 보관', () => {
     assert.strictEqual(dataRows(env, '목표').length, 2);
+  });
+}
+
+// ---------------------------------------------------------------- 2단계: 내 상황(체중·인바디)
+{
+  const env = fresh();
+  t('내 상황 탭: 체중+인바디 컬럼', () => {
+    assert.deepStrictEqual(header(env, BODY), ['날짜', '체중_kg', '골격근량_kg', '체지방량_kg', '체지방률_%', '기초대사량_kcal', '내장지방레벨', '메모']);
+  });
+  t('체중계만: 인바디 칸은 빈칸', () => {
+    env.call('addWeight', { date: '2026-12-28', weight: 74 });
+    const row = dataRows(env, BODY)[0];
+    assert.strictEqual(col(env, BODY, '체중_kg', row), 74);
+    assert.strictEqual(col(env, BODY, '기초대사량_kcal', row), '');
+  });
+  t('인바디 저장: 같은 날짜면 값 있는 칸만 고침', () => {
+    const r = env.call('saveBody', { item: { '날짜': '2026-12-28', '골격근량_kg': 32.1, '체지방률_%': 20.6, '기초대사량_kcal': 1650, '체중_kg': '' } });
+    assert.strictEqual(r.updated, true);
+    const row = dataRows(env, BODY)[0];
+    assert.strictEqual(dataRows(env, BODY).length, 1);
+    assert.strictEqual(col(env, BODY, '체중_kg', row), 74, '빈칸으로 보낸 체중은 유지');
+    assert.strictEqual(col(env, BODY, '기초대사량_kcal', row), 1650);
+  });
+  t('인바디 새 날짜 + 잘못된 값 거부', () => {
+    assert.strictEqual(env.call('saveBody', { item: { '날짜': '2026-12-30', '체중_kg': 73.5, '기초대사량_kcal': 1640 } }).updated, false);
+    assert.strictEqual(env.call('saveBody', { item: { '날짜': '2026-12-31' } }).error, 'invalid_body');
+    assert.strictEqual(env.call('saveBody', { item: { '날짜': '2026-12-31', '체지방률_%': 95 } }).error, 'invalid_number');
+    assert.strictEqual(env.call('saveBody', { item: { '날짜': '2026-12-31', '기초대사량_kcal': 200 } }).error, 'invalid_number');
+    assert.strictEqual(dataRows(env, BODY).length, 2);
+  });
+  t('load: body 전체와 체중 목록', () => {
+    const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
+    assert.strictEqual(r.body.length, 2);
+    assert.strictEqual(r.body[0]['기초대사량_kcal'], 1650);
+    assert.deepStrictEqual(r.weights.map((w) => w.weight), [74, 73.5]);
+  });
+}
+{
+  // 예전(1단계) 시트: '체중' 탭에 기록이 이미 있음
+  const { createGasEnv: make } = require('./gas_mock');
+  const env = make(CODE, props);
+  env.call = (action, payload = {}) => env.post({ ...payload, action, password: PW });
+  const old = env.ctx.SpreadsheetApp.openById('fake-id').insertSheet('체중');
+  old.rows.push(['날짜', '체중_kg'], ['2026-12-20', 75.2]);
+  t('예전 체중 탭: 앱 요청만으로 내 상황으로 바뀌고 기록 유지', () => {
+    env.post({ action: 'ping', password: PW });
+    ['프로필', '목표', '식단', '영양제목록', '영양제기록', '운동', '단축'].forEach((n) => env.ctx.SpreadsheetApp.openById('fake-id').insertSheet(n).rows.push(require('vm').runInContext('TABS', env.ctx)[n]));
+    const r = env.call('addWeight', { date: '2026-12-21', weight: 75 });
+    assert.strictEqual(r.ok, true);
+    assert.ok(!env.sheets['체중']);
+    assert.deepStrictEqual(env.sheets[BODY].rows[0].slice(0, 3), ['날짜', '체중_kg', '골격근량_kg']);
+    assert.deepStrictEqual(env.sheets[BODY].rows[1], ['2026-12-20', 75.2]);
+    assert.strictEqual(dataRows(env, BODY).length, 2);
+  });
+  t('setupSheets도 같은 전환을 함 (재실행 안전)', () => {
+    env.ctx.setupSheets();
+    assert.ok(!env.sheets['체중']);
+    assert.strictEqual(header(env, BODY).length, 8);
   });
 }
 

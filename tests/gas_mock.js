@@ -24,6 +24,7 @@ function createGasEnv(codePaths, props) {
       getMaxRows: () => 1000,
       getParent: () => ss,
       setFrozenRows() {},
+      setName(n) { delete sheets[sheet.name]; sheet.name = n; sheets[n] = sheet; return sheet; },
       deleteRow(n) { rows.splice(n - 1, 1); },
       getRange(r, c, nr = 1, nc = 1) {
         const range = {

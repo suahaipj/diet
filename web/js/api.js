@@ -13,6 +13,7 @@ const ERROR_TEXT = {
   invalid_goal: '목표 값이 맞지 않음',
   invalid_product: '제품 정보가 맞지 않음',
   invalid_profile: '프로필 값이 맞지 않음',
+  invalid_body: '인바디 값이 맞지 않음',
   invalid_range: '조회 기간이 맞지 않음',
   missing_column: '시트의 컬럼 이름이 다름',
   busy: '서버가 바쁨. 잠시 후 다시 시도',

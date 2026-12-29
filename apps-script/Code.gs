@@ -27,7 +27,9 @@ const SCHEMA = {
   '운동': [['기록ID', 'text'], ['일시', 'datetime'], ['종목', 'text'], ['부위', 'text'],
     ['세트', 'num'], ['횟수', 'num'], ['무게_kg', 'num'], ['시간_분', 'num'], ['거리_km', 'num'],
     ['메모', 'text']],
-  '체중': [['날짜', 'date'], ['체중_kg', 'num']],
+  // 체중과 인바디를 한 탭에 둠. 체중계로만 잰 날은 인바디 칸을 비워 둠 (2026-12-30 결정)
+  '내 상황': [['날짜', 'date'], ['체중_kg', 'num'], ['골격근량_kg', 'num'], ['체지방량_kg', 'num'],
+    ['체지방률_%', 'num'], ['기초대사량_kcal', 'num'], ['내장지방레벨', 'num'], ['메모', 'text']],
   '단축': [['단축ID', 'text'], ['이름', 'text'], ['단축어', 'text'], ['종류', 'text'],
     ['내용(JSON)', 'text'], ['버튼순서', 'num'], ['사용횟수', 'num'], ['마지막사용', 'datetime']],
 };
@@ -37,6 +39,11 @@ const TABS = Object.keys(SCHEMA).reduce((o, t) => {
   o[t] = SCHEMA[t].map((c) => c[0]);
   return o;
 }, {});
+
+// 체중·인바디 탭 이름. 예전 이름(체중)은 자동으로 바꿈
+const BODY_TAB = '내 상황';
+const OLD_BODY_TAB = '체중';
+const BODY_FIELDS = ['체중_kg', '골격근량_kg', '체지방량_kg', '체지방률_%', '기초대사량_kcal', '내장지방레벨', '메모'];
 
 // 앱이 기록ID로 저장·삭제할 수 있는 탭
 const RECORD_TABS = { '식단': '기록ID', '운동': '기록ID', '영양제기록': '기록ID' };
@@ -103,6 +110,8 @@ function handleRequest_(e) {
       return withLock_(() => deleteByKey_('영양제목록', '제품ID', [req.productId]));
     case 'saveProfile':
       return withLock_(() => saveProfile_(req.items));
+    case 'saveBody':
+      return withLock_(() => saveBody_(req.item));
     case 'saveGoal':
       return withLock_(() => saveGoal_(req.goal, req.today));
     case 'uploadTest':
@@ -120,7 +129,7 @@ function handleRequest_(e) {
 /**
  * 앱 화면에 필요한 데이터를 한 번에 돌려줌.
  * - 기간(from~to)의 식단·운동·영양제기록
- * - 프로필, 목표 전체(+지난 목표 요약), 영양제목록, 체중 전체
+ * - 프로필, 목표 전체(+지난 목표 요약), 영양제목록, 내 상황(체중·인바디) 전체
  * 종료일이 지난 진행 목표는 여기서 '완료'로 닫음.
  */
 function load_(from, to, today) {
@@ -131,10 +140,13 @@ function load_(from, to, today) {
   const meals = readTab_('식단');
   const exercises = readTab_('운동');
   const suppLogs = readTab_('영양제기록');
-  const weights = readTab_('체중').rows
+  const body = readTab_(BODY_TAB).rows
     .filter((r) => r['날짜'])
-    .map((r) => ({ date: r['날짜'], weight: r['체중_kg'] }))
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+    .map(stripRow_)
+    .sort((a, b) => (a['날짜'] < b['날짜'] ? -1 : 1));
+  const weights = body
+    .filter((r) => r['체중_kg'] !== null)
+    .map((r) => ({ date: r['날짜'], weight: r['체중_kg'] }));
 
   let closed = withLock_(() => closeExpiredGoals_(today));
   if (!Array.isArray(closed)) closed = []; // 잠금을 못 얻으면 다음 조회 때 닫음
@@ -176,6 +188,7 @@ function load_(from, to, today) {
     summaries: summaries,
     products: readTab_('영양제목록').rows.map(stripRow_),
     weights: weights,
+    body: body,
     meals: meals.rows.filter(inPeriod).map(stripRow_),
     exercises: exercises.rows.filter(inPeriod).map(stripRow_),
     suppLogs: suppLogs.rows.filter(inPeriod).map(stripRow_),
@@ -185,8 +198,8 @@ function load_(from, to, today) {
 /** 최근 체중 기록을 날짜 내림차순으로 돌려줌. 시트에서 직접 고친 값도 그대로 읽음. */
 function listWeights_(limit) {
   const n = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
-  const items = readTab_('체중').rows
-    .filter((r) => r['날짜'])
+  const items = readTab_(BODY_TAB).rows
+    .filter((r) => r['날짜'] && r['체중_kg'] !== null)
     .map((r) => ({ date: r['날짜'], weight: r['체중_kg'] }))
     .sort((a, b) => (a.date < b.date ? 1 : -1))
     .slice(0, n);
@@ -208,7 +221,7 @@ function addWeight_(date, weight) {
   const value = Math.round(kg * 10) / 10;
 
   return withLock_(() => {
-    const t = readTab_('체중');
+    const t = readTab_(BODY_TAB);
     if (t.cols['날짜'] === undefined || t.cols['체중_kg'] === undefined) {
       return { ok: false, error: 'missing_column' };
     }
@@ -220,6 +233,34 @@ function addWeight_(date, weight) {
     appendRows_(t, [{ '날짜': date, '체중_kg': value }]);
     return { ok: true, updated: false, date: date, weight: value };
   });
+}
+
+/**
+ * 내 상황(체중·인바디)을 날짜당 1행으로 저장함.
+ * 같은 날짜가 있으면 값이 있는 칸만 고침 (빈칸으로 보낸 칸은 기존 값 유지).
+ */
+function saveBody_(item) {
+  if (!item || typeof item !== 'object') fail_('invalid_body');
+  const row = sanitizeRow_(BODY_TAB, item);
+  if (!row['날짜']) fail_('invalid_date', '날짜');
+  const filled = BODY_FIELDS.filter((k) => row[k] !== '');
+  if (!filled.length) fail_('invalid_body', '값이 하나도 없음');
+  if (row['체중_kg'] !== '' && (row['체중_kg'] < 20 || row['체중_kg'] > 300)) fail_('invalid_weight');
+  if (row['체지방률_%'] !== '' && row['체지방률_%'] > 80) fail_('invalid_number', '체지방률_%');
+  if (row['기초대사량_kcal'] !== '' && (row['기초대사량_kcal'] < 600 || row['기초대사량_kcal'] > 4000)) {
+    fail_('invalid_number', '기초대사량_kcal');
+  }
+
+  const t = readTab_(BODY_TAB);
+  const found = t.rows.find((r) => r['날짜'] === row['날짜']);
+  if (found) {
+    const patch = { '날짜': row['날짜'] };
+    filled.forEach((k) => { patch[k] = row[k]; });
+    writeRowAt_(t, found._row, patch);
+    return { ok: true, updated: true, date: row['날짜'] };
+  }
+  appendRows_(t, [row]);
+  return { ok: true, updated: false, date: row['날짜'] };
 }
 
 /**
@@ -524,6 +565,10 @@ function stripRow_(r) {
 function setupSheets() {
   const ss = openSpreadsheet_();
   const report = [];
+  if (!ss.getSheetByName(BODY_TAB) && ss.getSheetByName(OLD_BODY_TAB)) {
+    ss.getSheetByName(OLD_BODY_TAB).setName(BODY_TAB);
+    report.push(OLD_BODY_TAB + ' 탭 이름을 ' + BODY_TAB + '(으)로 바꿈');
+  }
   Object.keys(TABS).forEach((name) => {
     let sheet = ss.getSheetByName(name);
     const created = !sheet;
@@ -538,8 +583,8 @@ function setupSheets() {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
       sheet.setFrozenRows(1);
     } else {
-      const missing = headers.filter((h) => firstRow.indexOf(h) === -1);
-      if (missing.length) report.push(name + ': 없는 컬럼 ' + missing.join(', '));
+      const added = addMissingHeaders_(sheet, headers);
+      if (added.length) report.push(name + ': 컬럼 추가 ' + added.join(', '));
     }
 
     const cols = headerIndex_(sheet);
@@ -630,9 +675,37 @@ function openSpreadsheet_() {
 }
 
 function getTab_(name) {
+  if (name === BODY_TAB) migrateBodyTab_();
   const sheet = openSpreadsheet_().getSheetByName(name);
   if (!sheet) throw new Error('탭 없음: ' + name + ' (setupSheets를 먼저 실행)');
   return sheet;
+}
+
+/**
+ * 예전 '체중' 탭을 '내 상황'으로 바꾸고 인바디 컬럼을 오른쪽에 추가함. 기존 기록은 그대로 둠.
+ */
+let BODY_MIGRATED_ = false;
+function migrateBodyTab_() {
+  if (BODY_MIGRATED_) return;
+  const ss = openSpreadsheet_();
+  if (!ss.getSheetByName(BODY_TAB) && ss.getSheetByName(OLD_BODY_TAB)) {
+    ss.getSheetByName(OLD_BODY_TAB).setName(BODY_TAB);
+  }
+  const sheet = ss.getSheetByName(BODY_TAB);
+  if (sheet) addMissingHeaders_(sheet, TABS[BODY_TAB]);
+  BODY_MIGRATED_ = true;
+}
+
+/** 머리글 행에 없는 컬럼을 오른쪽 끝에 추가함 */
+function addMissingHeaders_(sheet, headers) {
+  const lastCol = sheet.getLastColumn();
+  const first = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0].map((h) => String(h).trim()) : [];
+  if (!first.some((h) => h !== '')) return [];
+  const missing = headers.filter((h) => first.indexOf(h) === -1);
+  if (missing.length) {
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
+  }
+  return missing;
 }
 
 /** 머리글 이름 → 0부터 시작하는 열 번호. 시트에서 열 순서를 바꿔도 동작함. */

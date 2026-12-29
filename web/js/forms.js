@@ -2,7 +2,7 @@
 // 직접 입력은 저장 버튼을 누르면 바로 저장함 (저장 전 확인은 사진·채팅 기록에만 적용).
 import {
   MEALS, NUTRIENTS, ACTIVITY_LEVELS, mealForTime, localTimeString, localDateString,
-  addDays, computeGoal, toNum,
+  addDays, computeGoal, toNum, latestInbody, EXERCISE_PRESETS, estimateBurn, weightOn,
 } from './calc.js';
 import { esc, openSheet, toast, formValues, busy, fmt, $ } from './ui.js';
 import * as store from './store.js';
@@ -99,7 +99,10 @@ export function openExerciseForm({ date, existing, preset } = {}) {
   const [d, tm] = splitDateTime(existing, date);
   const e = existing || preset || {};
   const body = `<form class="form" novalidate>
-    <label class="field">종목<input name="종목" required maxlength="60" value="${val(e['종목'])}" placeholder="예: 스쿼트, 걷기"></label>
+    ${existing ? '' : `<div class="presets" role="group" aria-label="자주 하는 운동">
+      ${EXERCISE_PRESETS.map((p, i) => `<button type="button" class="chip-btn" data-preset="${i}">${esc(p.name)}</button>`).join('')}
+    </div>`}
+    <label class="field">종목<input name="종목" required maxlength="60" value="${val(e['종목'])}" placeholder="위에서 고르거나 직접 입력"></label>
     <label class="field">부위<select name="부위">
       <option value="">선택 안 함</option>
       ${BODY_PARTS.map((p) => `<option ${p === e['부위'] ? 'selected' : ''}>${p}</option>`).join('')}
@@ -116,10 +119,35 @@ export function openExerciseForm({ date, existing, preset } = {}) {
       ${numField('거리_km', '거리 (km)', e['거리_km'])}
     </div>
     <label class="field">메모<input name="메모" maxlength="200" value="${val(e['메모'])}"></label>
+    <p class="hint" data-burn></p>
     ${actions(existing)}
   </form>`;
   openSheet(existing ? '운동 수정' : '운동 추가', body, (sheet, close) => {
     const form = $('form', sheet);
+    const burnEl = $('[data-burn]', sheet);
+    const updateBurn = () => {
+      const v = formValues(form);
+      const w = weightOn(store.state.weights, v._date || localDateString());
+      const kcal = estimateBurn(v, w);
+      burnEl.textContent = kcal !== null
+        ? `소모 칼로리 약 ${kcal}kcal (추정 · 체중 ${w}kg 기준)`
+        : (w ? '시간이나 세트를 넣으면 소모 칼로리를 추정함' : '체중 기록이 있으면 소모 칼로리를 추정함');
+    };
+    form.addEventListener('input', updateBurn);
+    form.addEventListener('change', updateBurn);
+    sheet.addEventListener('click', (ev) => {
+      const pb = ev.target.closest('[data-preset]');
+      if (!pb) return;
+      const p = EXERCISE_PRESETS[Number(pb.dataset.preset)];
+      form.elements['종목'].value = p.name;
+      form.elements['부위'].value = p.part;
+      ['세트', '횟수', '무게_kg', '시간_분', '거리_km'].forEach((k) => {
+        form.elements[k].value = p.defaults[k] !== undefined ? p.defaults[k] : '';
+      });
+      sheet.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('on', b === pb));
+      updateBurn();
+    });
+    updateBurn();
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const v = formValues(form);
@@ -316,8 +344,11 @@ export function openGoalForm({ closedGoal } = {}) {
     });
 
     let lastKey = null;
+    const ib = latestInbody(st.body);
     function recalc(force) {
       const input = {
+        measuredBmr: ib ? { value: ib['기초대사량_kcal'], date: ib['날짜'] } : null,
+        today: localDateString(),
         profile: profileFromForm(),
         startWeight: toNum(form.elements['시작체중_kg'].value),
         targetWeight: toNum(form.elements['목표체중_kg'].value),
@@ -338,7 +369,7 @@ export function openGoalForm({ closedGoal } = {}) {
         if (!edited.has(k)) form.elements[k].value = g[gk];
       });
       note.innerHTML = `
-        <p class="hint">기초대사량 ${fmt(g.bmr)} · 하루 소모 추정 ${fmt(g.tdee)} kcal · ${g.days}일
+        <p class="hint">기초대사량 ${fmt(g.bmr)}${g.bmrSource === 'inbody' ? ` (인바디 ${esc(g.bmrDate)})` : ' (공식 계산)'} · 하루 소모 추정 ${fmt(g.tdee)} kcal · ${g.days}일
           · 주당 ${(g.weeklyRate * 100).toFixed(1)}%</p>
         ${g.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join('')}
         ${g.suggestEndDate ? `<button type="button" class="btn small" data-extend="${esc(g.suggestEndDate)}">종료일을 ${esc(g.suggestEndDate)}로 바꾸기</button>` : ''}`;
@@ -396,6 +427,42 @@ export function openWeightForm(date) {
       ev.preventDefault();
       const r = await busy(ev.submitter, () => store.addWeight(form.elements.date.value, Number(form.elements.weight.value)));
       if (r.ok) { toast(`${r.weight}kg ${r.updated ? '고침' : '저장함'}`); close(); } else toast(errorText(r), 'error');
+    });
+  });
+}
+
+// ---------------------------------------------------------------- 인바디
+
+export const BODY_FIELDS = [
+  { key: '체중_kg', label: '체중 (kg)' },
+  { key: '골격근량_kg', label: '골격근량 (kg)' },
+  { key: '체지방량_kg', label: '체지방량 (kg)' },
+  { key: '체지방률_%', label: '체지방률 (%)' },
+  { key: '기초대사량_kcal', label: '기초대사량 (kcal)' },
+  { key: '내장지방레벨', label: '내장지방 레벨' },
+];
+
+export function openBodyForm(date) {
+  const d = date || localDateString();
+  const e = store.state.body.find((x) => x['날짜'] === d) || {};
+  const body = `<form class="form" novalidate>
+    <label class="field">측정 날짜<input name="날짜" type="date" required value="${esc(d)}"></label>
+    <p class="hint">바이오그램 앱 화면을 보고 옮겨 적음. 화면에 없는 항목은 비워 둠</p>
+    <div class="grid2">${BODY_FIELDS.map((f) => numField(f.key, f.label, e[f.key])).join('')}</div>
+    <label class="field">메모<input name="메모" maxlength="200" value="${val(e['메모'])}" placeholder="예: 헬스장 인바디"></label>
+    <p class="hint">같은 날짜에 이미 체중이 있으면 그 줄에 합쳐짐. 기초대사량은 목표 칼로리 계산에 쓰임</p>
+    <div class="form-actions"><button type="submit" class="btn primary">저장</button></div>
+  </form>`;
+  openSheet('인바디 기록', body, (sheet, close) => {
+    const form = $('form', sheet);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const v = formValues(form);
+      const item = { '날짜': v['날짜'], '메모': v['메모'] };
+      BODY_FIELDS.forEach((f) => { item[f.key] = numOrBlank(v[f.key]); });
+      if (BODY_FIELDS.every((f) => item[f.key] === '')) { toast('값을 하나 이상 입력', 'error'); return; }
+      const r = await busy(ev.submitter, () => store.saveBody(item));
+      if (r.ok) { toast(r.updated ? '고침' : '저장함'); close(); } else toast(errorText(r), 'error');
     });
   });
 }

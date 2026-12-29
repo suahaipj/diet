@@ -14,6 +14,7 @@ export const PROTEIN_PER_KG = 1.6;    // 제안값
 export const FAT_RATIO = 0.25;        // 제안값: 칼로리의 25%
 export const SUGAR_RATIO = 0.10;      // 제안값: 칼로리의 10% 이하
 export const MIN_KCAL = 1200;         // 이 아래로는 제안하지 않음 (극단적 절식 방지)
+export const INBODY_MAX_DAYS = 90;    // 제안값: 이보다 오래된 인바디 기초대사량은 쓰지 않음
 
 export const NUTRIENTS = [
   { key: '칼로리_kcal', name: '칼로리', unit: 'kcal' },
@@ -88,17 +89,33 @@ export function bmr({ sex, heightCm, weightKg, age }) {
   return 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === '남' ? 5 : -161);
 }
 
+/** 내 상황 기록 중 기초대사량이 있는 가장 최근 인바디 기록 */
+export function latestInbody(bodyRows = []) {
+  const rows = bodyRows.filter((r) => toNum(r['기초대사량_kcal']) !== null && r['날짜'])
+    .sort((a, b) => (a['날짜'] < b['날짜'] ? -1 : 1));
+  return rows.length ? rows[rows.length - 1] : null;
+}
+
 /**
  * 목표 기간으로 하루 목표를 계산함.
  * 결과의 값은 모두 제안값이며 화면에서 고칠 수 있음.
+ * measuredBmr: { value, date } — 인바디로 잰 기초대사량. 기준일에서 INBODY_MAX_DAYS 안이면 공식 대신 씀
  */
-export function computeGoal({ profile, startWeight, targetWeight, startDate, endDate }) {
+export function computeGoal({ profile, startWeight, targetWeight, startDate, endDate, measuredBmr, today }) {
   const p = parseProfile(profile);
   const warnings = [];
   const missing = [];
-  if (!p.sex) missing.push('성별');
-  if (!p.heightCm) missing.push('키');
-  if (!p.birthYear) missing.push('생년');
+  const ref = today || startDate;
+  let measured = null;
+  let staleInbody = null;
+  if (measuredBmr && toNum(measuredBmr.value) !== null && measuredBmr.date && ref) {
+    if (Math.abs(daysBetween(measuredBmr.date, ref)) <= INBODY_MAX_DAYS) measured = measuredBmr;
+    else staleInbody = measuredBmr;
+  }
+  // 인바디 기초대사량이 있으면 성별·키·생년은 없어도 계산할 수 있음
+  if (!measured && !p.sex) missing.push('성별');
+  if (!measured && !p.heightCm) missing.push('키');
+  if (!measured && !p.birthYear) missing.push('생년');
   if (!p.activity) missing.push('활동량');
   if (!startWeight) missing.push('시작 체중');
   if (!targetWeight) missing.push('목표 체중');
@@ -108,8 +125,13 @@ export function computeGoal({ profile, startWeight, targetWeight, startDate, end
   const days = daysBetween(startDate, endDate);
   if (days <= 0) return { ok: false, missing: [], error: '종료일은 시작일보다 뒤여야 함' };
 
-  const age = +startDate.slice(0, 4) - p.birthYear;
-  const base = bmr({ sex: p.sex, heightCm: p.heightCm, weightKg: startWeight, age });
+  const age = p.birthYear ? +startDate.slice(0, 4) - p.birthYear : null;
+  const base = measured
+    ? toNum(measured.value)
+    : bmr({ sex: p.sex, heightCm: p.heightCm, weightKg: startWeight, age });
+  if (staleInbody) {
+    warnings.push(`인바디 기초대사량(${staleInbody.date})이 ${INBODY_MAX_DAYS}일보다 오래돼 공식으로 계산함. 새로 측정 권장`);
+  }
   const tdee = base * p.activity;
   const deltaKg = startWeight - targetWeight; // 양수면 감량
   const dailyDelta = (deltaKg * KCAL_PER_KG) / days;
@@ -139,6 +161,8 @@ export function computeGoal({ profile, startWeight, targetWeight, startDate, end
     days,
     age,
     bmr: Math.round(base),
+    bmrSource: measured ? 'inbody' : 'formula',
+    bmrDate: measured ? measured.date : null,
     tdee: Math.round(tdee),
     weeklyRate,
     suggestEndDate,
@@ -220,4 +244,56 @@ export function ingredientTotals(items) {
     });
   });
   return [...map.values()].sort((a, b) => b.products.length - a.products.length || a.name.localeCompare(b.name, 'ko'));
+}
+
+// ---------------------------------------------------------------- 운동 프리셋·소모 칼로리 추정
+
+// MET(안정 시 대비 운동 강도)는 Compendium of Physical Activities 값을 근사한 제안값.
+// 소모 칼로리는 시트에 저장하지 않고 화면에서만 '추정'으로 계산함.
+export const EXERCISE_PRESETS = [
+  { name: '걷기', part: '유산소', met: 3.5, defaults: { '시간_분': 30 } },
+  { name: '빠르게 걷기', part: '유산소', met: 4.3, defaults: { '시간_분': 30 } },
+  { name: '달리기', part: '유산소', met: 8.3, defaults: { '시간_분': 20 } },
+  { name: '실내 자전거', part: '유산소', met: 6.8, defaults: { '시간_분': 30 } },
+  { name: '계단 오르기', part: '유산소', met: 8.8, defaults: { '시간_분': 10 } },
+  { name: '수영', part: '유산소', met: 5.8, defaults: { '시간_분': 30 } },
+  { name: '줄넘기', part: '유산소', met: 11.8, defaults: { '시간_분': 10 } },
+  { name: '요가·스트레칭', part: '전신', met: 2.5, defaults: { '시간_분': 20 } },
+  { name: '스쿼트', part: '하체', met: 3.8, defaults: { '세트': 3, '횟수': 12 } },
+  { name: '런지', part: '하체', met: 3.8, defaults: { '세트': 3, '횟수': 10 } },
+  { name: '푸시업', part: '가슴', met: 3.8, defaults: { '세트': 3, '횟수': 10 } },
+  { name: '플랭크', part: '코어', met: 3.8, defaults: { '세트': 3, '시간_분': 3 } },
+  { name: '덤벨 운동', part: '팔', met: 3.5, defaults: { '세트': 3, '횟수': 12 } },
+  { name: '헬스 기구 운동', part: '전신', met: 5.0, defaults: { '시간_분': 45 } },
+];
+export const DEFAULT_MET = { '유산소': 5.0, other: 3.5 }; // 프리셋에 없는 종목 (제안값)
+export const MINUTES_PER_SET = 2;                         // 시간이 없을 때 세트당 약 2분 (휴식 포함, 제안값)
+
+export function exerciseMet(e) {
+  const p = EXERCISE_PRESETS.find((x) => x.name === String(e['종목'] || '').trim());
+  if (p) return p.met;
+  return e['부위'] === '유산소' ? DEFAULT_MET['유산소'] : DEFAULT_MET.other;
+}
+
+/** 운동 시간(분). 시간이 없으면 세트 수로 어림함 */
+export function exerciseMinutes(e) {
+  const m = toNum(e['시간_분']);
+  if (m !== null) return m;
+  const sets = toNum(e['세트']);
+  return sets !== null ? sets * MINUTES_PER_SET : null;
+}
+
+/** 소모 칼로리 추정 = MET × 체중(kg) × 시간(h). 체중·시간을 모르면 null */
+export function estimateBurn(e, weightKg) {
+  const min = exerciseMinutes(e);
+  if (!weightKg || min === null) return null;
+  return Math.round(exerciseMet(e) * weightKg * (min / 60));
+}
+
+/** 그 날짜까지의 가장 최근 체중 */
+export function weightOn(weights, date) {
+  let w = null;
+  weights.forEach((x) => { if (x.date <= date && x.weight !== null) w = x.weight; });
+  if (w === null && weights.length) w = weights[0].weight; // 그 전 기록이 없으면 가장 오래된 기록
+  return w;
 }
