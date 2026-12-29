@@ -31,6 +31,9 @@ const TEXT_COLUMNS = {
 const MAX_FAILED_LOGINS = 10;
 const LOCK_SECONDS = 600;
 
+// 요청 본문 최대 길이. 사진 base64를 받을 수 있도록 넉넉히 둠.
+const MAX_BODY_CHARS = 15 * 1024 * 1024;
+
 // ---------------------------------------------------------------------------
 // 진입점
 // ---------------------------------------------------------------------------
@@ -62,6 +65,9 @@ function handleRequest_(e) {
       return addWeight_(req.date, req.weight);
     case 'listWeights':
       return listWeights_(req.limit);
+    case 'uploadTest':
+      // 단축어 공유 시험용. 받은 이미지(base64) 크기만 돌려주고 저장하지 않음.
+      return { ok: true, receivedChars: typeof req.image === 'string' ? req.image.length : 0 };
     default:
       return { ok: false, error: 'unknown_action' };
   }
@@ -217,7 +223,7 @@ function safeEqual_(a, b) {
 
 function parseBody_(e) {
   if (!e || !e.postData || typeof e.postData.contents !== 'string') return null;
-  if (e.postData.contents.length > 100000) return null;
+  if (e.postData.contents.length > MAX_BODY_CHARS) return null;
   try {
     const body = JSON.parse(e.postData.contents);
     return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
