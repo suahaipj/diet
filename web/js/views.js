@@ -384,7 +384,7 @@ function daySummary(date, plan, weightDays, inbodyDays) {
   const st = store.state;
   const day = st.days.get(date);
   const loaded = st.loaded.has(date);
-  const stat = (k, v) => `<div class="ds-stat"><span class="k">${esc(k)}</span><span class="v">${v ? esc(v) : '—'}</span></div>`;
+  const stat = (k, v, more = '') => `<div class="ds-stat"><span class="k">${esc(k)}</span><span class="v">${v ? `<span class="nm">${esc(v)}</span>${more ? `<span class="more">${esc(more)}</span>` : ''}` : '—'}</span></div>`;
   const line = (k, v) => `<p class="ds-line"><span class="k">${esc(k)}</span> ${esc(v)}</p>`;
   const parts = [];
 
@@ -398,12 +398,15 @@ function daySummary(date, plan, weightDays, inbodyDays) {
     const goalKcal = g ? toNum(g['목표_kcal']) : null;
     kcalText = `${sv(s['칼로리_kcal'])}${goalKcal ? ` / ${fmt(goalKcal)}` : ''}`;
   }
+  // 운동이 여러 개면 '첫 종목 외 n개'. 칸이 좁으면 종목 이름만 줄이고 '외 n개'는 항상 보임
   let exText = '';
+  let exMore = '';
   if (day && day.exercises.length) {
     const n = day.exercises.length;
-    exText = `${day.exercises[0]['종목']}${n > 1 ? ` 외 ${n - 1}개` : ''}`;
+    exText = day.exercises[0]['종목'];
+    if (n > 1) exMore = ` 외 ${n - 1}개`;
   }
-  if (weightText || kcalText || exText) parts.push(`<div class="ds-grid">${stat('체중', weightText)}${stat('kcal', kcalText)}${stat('운동', exText)}</div>`);
+  if (weightText || kcalText || exText) parts.push(`<div class="ds-grid">${stat('체중', weightText)}${stat('kcal', kcalText)}${stat('운동', exText, exMore)}</div>`);
   if (s) {
     parts.push(`<div class="ds-grid">${stat('탄수화물', `${sv(s['탄수화물_g'])}g`)}${stat('단백질', `${sv(s['단백질_g'])}g`)}${stat('지방', `${sv(s['지방_g'])}g`)}</div>`);
   }
