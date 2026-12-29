@@ -454,7 +454,7 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 
 .cal-ring-wrap { position: relative; width: 28px; height: 28px; display: grid; place-items: center; }
 .cal-ring-wrap .wt-check { position: absolute; inset: 0; display: grid; place-items: center; }
-.wt-check { font-size: 0.7rem; font-weight: 800; color: var(--text); line-height: 1; }
+.wt-check { font-size: 0.7rem; font-weight: 800; color: var(--muted); line-height: 1; }
 .cal-ring-wrap .cal-ring.blank:not(:empty) + .wt-check { inset: auto -4px -4px auto; font-size: 0.6rem; }
 .cal-help { margin-top: 8px; }
 .cal-help summary { font-size: 0.75rem; color: var(--muted); cursor: pointer; list-style: none; }
