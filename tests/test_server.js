@@ -1,0 +1,220 @@
+// Code.gs를 가짜 시트로 실행해 보는 점검. 실행: node tests/test_server.js
+'use strict';
+const path = require('path');
+const assert = require('assert');
+const { createGasEnv } = require('./gas_mock');
+
+const CODE = [path.join(__dirname, '..', 'apps-script', 'Code.gs')];
+const PW = 'test-pw-가짜';
+const props = { APP_PASSWORD: PW, SHEET_ID: 'fake-id' };
+
+let pass = 0;
+let failed = 0;
+function t(name, fn) {
+  try {
+    fn();
+    pass++;
+    console.log('통과:', name);
+  } catch (e) {
+    failed++;
+    console.log('실패:', name, '\n  ', e.message);
+  }
+}
+
+function fresh() {
+  const env = createGasEnv(CODE, props);
+  env.ctx.setupSheets();
+  env.call = (action, payload = {}) => env.post({ ...payload, action, password: PW });
+  return env;
+}
+const header = (env, tab) => env.sheets[tab].rows[0];
+const dataRows = (env, tab) => env.sheets[tab].rows.slice(1).filter((r) => r.some((v) => v !== ''));
+const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
+
+// ---------------------------------------------------------------- 1단계
+{
+  const env = fresh();
+  t('setupSheets가 탭 8개와 머리글을 만듦', () => {
+    assert.deepStrictEqual(Object.keys(env.sheets).sort(),
+      ['단축', '목표', '식단', '영양제기록', '영양제목록', '운동', '체중', '프로필'].sort());
+    assert.strictEqual(header(env, '식단').length, 18);
+  });
+  t('setupSheets 재실행 시 기존 데이터 유지', () => {
+    env.sheets['프로필'].rows.push(['키', '175']);
+    env.ctx.setupSheets();
+    assert.deepStrictEqual(env.sheets['프로필'].rows[1], ['키', '175']);
+  });
+  t('틀린 비밀번호·형식 오류 거부', () => {
+    assert.strictEqual(env.post({ action: 'ping', password: 'x' }).error, 'unauthorized');
+    assert.strictEqual(env.post({ action: 'ping' }).error, 'unauthorized');
+    assert.strictEqual(env.post('not json').error, 'bad_request');
+  });
+  t('체중 저장·같은 날짜 수정', () => {
+    assert.strictEqual(env.call('addWeight', { date: '2026-12-30', weight: 70.25 }).weight, 70.3);
+    assert.strictEqual(env.call('addWeight', { date: '2026-12-30', weight: 69.8 }).updated, true);
+    assert.strictEqual(dataRows(env, '체중').length, 1);
+  });
+  t('시트에서 직접 넣은 날짜 셀도 같은 날로 인식', () => {
+    env.sheets['체중'].rows.push([new Date('2026-12-29T00:00:00Z'), 71]);
+    assert.strictEqual(env.call('addWeight', { date: '2026-12-29', weight: 70.9 }).updated, true);
+    assert.strictEqual(dataRows(env, '체중').length, 2);
+  });
+  t('잘못된 체중 거부', () => {
+    assert.strictEqual(env.call('addWeight', { date: '2026-02-30', weight: 70 }).error, 'invalid_date');
+    assert.strictEqual(env.call('addWeight', { date: '2026-12-31', weight: '' }).error, 'invalid_weight');
+  });
+  t('10회 연속 실패 후 잠금', () => {
+    for (let i = 0; i < 10; i++) env.post({ action: 'ping', password: 'bad' });
+    assert.strictEqual(env.call('ping').error, 'locked');
+  });
+}
+
+// ---------------------------------------------------------------- 2단계: 기록
+{
+  const env = fresh();
+  const meal = {
+    '기록ID': 'm1', '일시': '2026-12-30 12:10', '끼니': '점심', '음식명': '가짜 김치찌개',
+    '분량_g': 200, '칼로리_kcal': 180, '탄수화물_g': 10, '단백질_g': 12, '지방_g': 9,
+    '당류_g': '', '나트륨_mg': null, '입력방법': '직접입력', '값출처': '직접입력',
+  };
+  t('식단 저장: 1행, 모르는 값은 빈칸', () => {
+    const r = env.call('saveRecords', { tab: '식단', records: [meal] });
+    assert.deepStrictEqual([r.ok, r.added, r.updated], [true, 1, 0]);
+    const row = dataRows(env, '식단')[0];
+    assert.strictEqual(col(env, '식단', '음식명', row), '가짜 김치찌개');
+    assert.strictEqual(col(env, '식단', '당류_g', row), '');
+    assert.strictEqual(col(env, '식단', '나트륨_mg', row), '');
+    assert.strictEqual(col(env, '식단', '칼로리_kcal', row), 180);
+  });
+  t('같은 기록ID 재전송 → 새 행 없이 수정', () => {
+    const r = env.call('saveRecords', { tab: '식단', records: [{ ...meal, '칼로리_kcal': 200 }] });
+    assert.deepStrictEqual([r.added, r.updated], [0, 1]);
+    assert.strictEqual(dataRows(env, '식단').length, 1);
+    assert.strictEqual(col(env, '식단', '칼로리_kcal', dataRows(env, '식단')[0]), 200);
+  });
+  t('같은 요청 안의 중복 기록ID도 1행', () => {
+    const m2 = { ...meal, '기록ID': 'm2', '음식명': '가짜 밥' };
+    env.call('saveRecords', { tab: '식단', records: [m2, m2] });
+    assert.strictEqual(dataRows(env, '식단').length, 2);
+  });
+  t('잘못된 기록 거부', () => {
+    assert.strictEqual(env.call('saveRecords', { tab: '체중', records: [meal] }).error, 'invalid_tab');
+    assert.strictEqual(env.call('saveRecords', { tab: '식단', records: [{ ...meal, '기록ID': 'x', '음식명': '' }] }).error, 'invalid_records');
+    assert.strictEqual(env.call('saveRecords', { tab: '식단', records: [{ ...meal, '기록ID': 'y', '칼로리_kcal': -5 }] }).error, 'invalid_number');
+    assert.strictEqual(env.call('saveRecords', { tab: '식단', records: [{ ...meal, '기록ID': 'z', '일시': '2026-12-30' }] }).error, 'invalid_date');
+    assert.strictEqual(dataRows(env, '식단').length, 2);
+  });
+  t('수식처럼 보이는 글자는 글자로 저장', () => {
+    env.call('saveRecords', { tab: '식단', records: [{ ...meal, '기록ID': 'f1', '음식명': '=1+1' }] });
+    const row = dataRows(env, '식단').find((r) => col(env, '식단', '기록ID', r) === 'f1');
+    assert.strictEqual(col(env, '식단', '음식명', row), "'=1+1");
+    env.call('deleteRecords', { tab: '식단', ids: ['f1'] });
+  });
+  t('운동 저장', () => {
+    const r = env.call('saveRecords', { tab: '운동', records: [{
+      '기록ID': 'e1', '일시': '2026-12-30 07:00', '종목': '스쿼트', '부위': '하체', '세트': 3, '횟수': 12, '무게_kg': 20,
+    }] });
+    assert.strictEqual(r.added, 1);
+  });
+  t('영양제 제품: 성분 1개 1행, 다시 저장하면 교체', () => {
+    const rows = [
+      { '제품명': '가짜 종합비타민', '1회분량': '1정', '성분': '비타민C', '함량': 100, '단위': 'mg', '사용여부': 'Y' },
+      { '제품명': '가짜 종합비타민', '1회분량': '1정', '성분': '아연', '함량': 8.5, '단위': 'mg', '사용여부': 'Y' },
+    ];
+    env.call('saveProduct', { productId: 'P-test1', rows });
+    assert.strictEqual(dataRows(env, '영양제목록').length, 2);
+    env.call('saveProduct', { productId: 'P-test1', rows: rows.slice(0, 1) });
+    assert.strictEqual(dataRows(env, '영양제목록').length, 1);
+    env.call('saveProduct', { productId: 'P-test2', rows: [{ '제품명': '가짜 비타민C', '성분': '비타민C', '함량': 500, '단위': 'mg' }] });
+    assert.strictEqual(dataRows(env, '영양제목록').length, 2);
+  });
+  t('영양제 체크 저장과 취소(삭제)', () => {
+    env.call('saveRecords', { tab: '영양제기록', records: [{ '기록ID': 's1', '일시': '2026-12-30 08:00', '제품ID': 'P-test1', '수량': 1 }] });
+    assert.strictEqual(dataRows(env, '영양제기록').length, 1);
+    assert.strictEqual(env.call('deleteRecords', { tab: '영양제기록', ids: ['s1'] }).deleted, 1);
+    assert.strictEqual(dataRows(env, '영양제기록').length, 0);
+  });
+  t('프로필 저장: 항목별 1행, 허용 항목만', () => {
+    env.call('saveProfile', { items: { '성별': '남', '키': '175', '생년': '1995', '해킹': 'x' } });
+    env.call('saveProfile', { items: { '키': '176' } });
+    const rows = dataRows(env, '프로필');
+    const map = Object.fromEntries(rows.map((r) => [r[0], r[1]]));
+    assert.deepStrictEqual(map, { '성별': '남', '키': '176', '생년': '1995' });
+  });
+  t('load: 기간 안 기록만, 프로필·제품·체중 포함', () => {
+    env.call('saveRecords', { tab: '식단', records: [{ ...meal, '기록ID': 'old', '일시': '2026-11-01 12:00' }] });
+    env.call('addWeight', { date: '2026-12-29', weight: 71 });
+    const r = env.call('load', { from: '2026-12-24', to: '2026-12-30', today: '2026-12-30' });
+    assert.strictEqual(r.ok, true);
+    assert.deepStrictEqual(r.meals.map((m) => m['기록ID']).sort(), ['m1', 'm2']);
+    assert.strictEqual(r.exercises.length, 1);
+    assert.strictEqual(r.profile['키'], '176');
+    assert.strictEqual(r.products.length, 2);
+    assert.strictEqual(r.weights[0].weight, 71);
+    assert.strictEqual(r.meals[0]['당류_g'], null);
+  });
+  t('load: 시트에서 직접 고친 일시(Date 객체)도 읽음', () => {
+    const rows = env.sheets['식단'].rows;
+    const i = rows.findIndex((r) => r[0] === 'm2');
+    rows[i][1] = new Date('2026-12-30T19:30:00Z');
+    rows[i][5] = '350';
+    const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
+    const m2 = r.meals.find((m) => m['기록ID'] === 'm2');
+    assert.strictEqual(m2['일시'], '2026-12-30 19:30');
+    assert.strictEqual(m2['칼로리_kcal'], 350);
+  });
+  t('load: 잘못된 기간 거부', () => {
+    assert.strictEqual(env.call('load', { from: '2026-12-30', to: '2026-12-01' }).error, 'invalid_range');
+    assert.strictEqual(env.call('load', { from: '2026-01-01', to: '2026-12-01' }).error, 'invalid_range');
+  });
+}
+
+// ---------------------------------------------------------------- 2단계: 목표
+{
+  const env = fresh();
+  const goal = {
+    '시작일': '2026-12-01', '종료일': '2027-02-28', '시작체중_kg': 75, '목표체중_kg': 70,
+    '목표_kcal': 1900, '탄수화물_g': 230, '단백질_g': 120, '지방_g': 53, '당류_g': 47,
+  };
+  t('목표 저장 → 진행 1개', () => {
+    const r = env.call('saveGoal', { goal, today: '2026-12-30' });
+    assert.ok(r.goalId);
+    const rows = dataRows(env, '목표');
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(col(env, '목표', '상태', rows[0]), '진행');
+  });
+  t('목표 변경 → 이전은 변경됨, 진행은 항상 1개', () => {
+    env.call('saveGoal', { goal: { ...goal, '목표_kcal': 1800 }, today: '2026-12-30' });
+    const states = dataRows(env, '목표').map((r) => col(env, '목표', '상태', r));
+    assert.deepStrictEqual(states, ['변경됨', '진행']);
+  });
+  t('잘못된 목표 거부', () => {
+    assert.strictEqual(env.call('saveGoal', { goal: { ...goal, '종료일': '2026-11-01' }, today: '2026-12-30' }).error, 'invalid_goal');
+    assert.strictEqual(env.call('saveGoal', { goal: { ...goal, '종료일': '2026-12-15' }, today: '2026-12-30' }).error, 'invalid_goal');
+    assert.strictEqual(env.call('saveGoal', { goal: { ...goal, '목표_kcal': 300 }, today: '2026-12-30' }).error, 'invalid_goal');
+    assert.strictEqual(dataRows(env, '목표').length, 2);
+  });
+  t('완료 기준: 종료일이 지나면 load 때 자동으로 완료 + 요약', () => {
+    env.call('addWeight', { date: '2027-02-27', weight: 70.4 });
+    env.call('addWeight', { date: '2027-03-05', weight: 69 }); // 기간 밖
+    env.call('saveRecords', { tab: '운동', records: [{ '기록ID': 'e1', '일시': '2027-01-10 07:00', '종목': '걷기', '시간_분': 30 }] });
+    const before = env.call('load', { from: '2027-02-28', to: '2027-02-28', today: '2027-02-28' });
+    assert.deepStrictEqual(before.closedGoalIds, []);
+    const r = env.call('load', { from: '2027-03-01', to: '2027-03-01', today: '2027-03-01' });
+    assert.strictEqual(r.closedGoalIds.length, 1);
+    const g = r.goals.find((x) => x['목표ID'] === r.closedGoalIds[0]);
+    assert.strictEqual(g['상태'], '완료');
+    assert.strictEqual(r.goals.filter((x) => x['상태'] === '진행').length, 0);
+    const s = r.summaries[g['목표ID']];
+    assert.strictEqual(s.actualWeight, 70.4);
+    assert.strictEqual(s.recordDays, 2); // 2027-01-10 운동, 2027-02-27 체중
+    const again = env.call('load', { from: '2027-03-01', to: '2027-03-01', today: '2027-03-01' });
+    assert.deepStrictEqual(again.closedGoalIds, []);
+  });
+  t('지난 목표는 지우지 않고 보관', () => {
+    assert.strictEqual(dataRows(env, '목표').length, 2);
+  });
+}
+
+console.log(`\n${pass}개 통과, ${failed}개 실패`);
+process.exit(failed ? 1 : 0);

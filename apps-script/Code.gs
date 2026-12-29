@@ -5,27 +5,50 @@
  *   APP_PASSWORD : 앱 비밀번호
  *   SHEET_ID     : 기록용 구글 시트 ID
  * 이 값들은 코드와 저장소에 넣지 않음.
+ *
+ * AI 호출은 ai.gs에만 둠. 나머지 중계 코드는 붙여넣기 편하도록 이 파일 하나에 둠.
  */
 
-// 지시서 5장의 탭·컬럼 이름. 번역하지 않음.
-const TABS = {
-  '프로필': ['항목', '값'],
-  '목표': ['목표ID', '시작일', '종료일', '시작체중_kg', '목표체중_kg', '목표_kcal',
-    '탄수화물_g', '단백질_g', '지방_g', '당류_g', '상태'],
-  '식단': ['기록ID', '일시', '끼니', '음식명', '분량_g', '칼로리_kcal', '탄수화물_g',
-    '단백질_g', '지방_g', '당류_g', '나트륨_mg', '식이섬유_g', '입력방법', '값출처',
-    '출처링크', '수정여부', '사용자설명', '사진링크'],
-  '영양제목록': ['제품ID', '제품명', '1회분량', '성분', '함량', '단위', '복용시간', '사용여부'],
-  '영양제기록': ['기록ID', '일시', '제품ID', '수량'],
-  '운동': ['기록ID', '일시', '종목', '부위', '세트', '횟수', '무게_kg', '시간_분', '거리_km', '메모'],
-  '체중': ['날짜', '체중_kg'],
-  '단축': ['단축ID', '이름', '단축어', '종류', '내용(JSON)', '버튼순서', '사용횟수', '마지막사용'],
+// 지시서 5장의 탭·컬럼 이름과 값 종류. 번역하지 않음.
+//   text: 글자, num: 숫자(모르면 빈칸), date: YYYY-MM-DD, datetime: YYYY-MM-DD HH:mm
+const SCHEMA = {
+  '프로필': [['항목', 'text'], ['값', 'text']],
+  '목표': [['목표ID', 'text'], ['시작일', 'date'], ['종료일', 'date'], ['시작체중_kg', 'num'],
+    ['목표체중_kg', 'num'], ['목표_kcal', 'num'], ['탄수화물_g', 'num'], ['단백질_g', 'num'],
+    ['지방_g', 'num'], ['당류_g', 'num'], ['상태', 'text']],
+  '식단': [['기록ID', 'text'], ['일시', 'datetime'], ['끼니', 'text'], ['음식명', 'text'],
+    ['분량_g', 'num'], ['칼로리_kcal', 'num'], ['탄수화물_g', 'num'], ['단백질_g', 'num'],
+    ['지방_g', 'num'], ['당류_g', 'num'], ['나트륨_mg', 'num'], ['식이섬유_g', 'num'],
+    ['입력방법', 'text'], ['값출처', 'text'], ['출처링크', 'text'], ['수정여부', 'text'],
+    ['사용자설명', 'text'], ['사진링크', 'text']],
+  '영양제목록': [['제품ID', 'text'], ['제품명', 'text'], ['1회분량', 'text'], ['성분', 'text'],
+    ['함량', 'num'], ['단위', 'text'], ['복용시간', 'text'], ['사용여부', 'text']],
+  '영양제기록': [['기록ID', 'text'], ['일시', 'datetime'], ['제품ID', 'text'], ['수량', 'num']],
+  '운동': [['기록ID', 'text'], ['일시', 'datetime'], ['종목', 'text'], ['부위', 'text'],
+    ['세트', 'num'], ['횟수', 'num'], ['무게_kg', 'num'], ['시간_분', 'num'], ['거리_km', 'num'],
+    ['메모', 'text']],
+  '체중': [['날짜', 'date'], ['체중_kg', 'num']],
+  '단축': [['단축ID', 'text'], ['이름', 'text'], ['단축어', 'text'], ['종류', 'text'],
+    ['내용(JSON)', 'text'], ['버튼순서', 'num'], ['사용횟수', 'num'], ['마지막사용', 'datetime']],
 };
 
-// 날짜·ID처럼 시트가 자동 변환하면 안 되는 컬럼은 텍스트 서식으로 고정함.
-const TEXT_COLUMNS = {
-  '체중': ['날짜'],
-};
+// 탭 → 컬럼 이름 목록
+const TABS = Object.keys(SCHEMA).reduce((o, t) => {
+  o[t] = SCHEMA[t].map((c) => c[0]);
+  return o;
+}, {});
+
+// 앱이 기록ID로 저장·삭제할 수 있는 탭
+const RECORD_TABS = { '식단': '기록ID', '운동': '기록ID', '영양제기록': '기록ID' };
+
+// 프로필에 저장할 수 있는 항목 (지시서 5장 + 성별)
+const PROFILE_KEYS = ['성별', '키', '생년', '활동량', '운동 환경', '피할 음식·동작',
+  '코치 동물', '코치 이름', '코치 말투'];
+
+// 목표 상태 값
+const GOAL_ACTIVE = '진행';
+const GOAL_CHANGED = '변경됨';
+const GOAL_DONE = '완료';
 
 // 비밀번호를 연속으로 틀리면 잠시 모든 요청을 막음.
 const MAX_FAILED_LOGINS = 10;
@@ -33,6 +56,8 @@ const LOCK_SECONDS = 600;
 
 // 요청 본문 최대 길이. 사진 base64를 받을 수 있도록 넉넉히 둠.
 const MAX_BODY_CHARS = 15 * 1024 * 1024;
+const MAX_TEXT = 1000;
+const MAX_ROWS_PER_REQUEST = 50;
 
 // ---------------------------------------------------------------------------
 // 진입점
@@ -42,6 +67,7 @@ function doPost(e) {
   try {
     return json_(handleRequest_(e));
   } catch (err) {
+    if (err && err.userError) return json_({ ok: false, error: err.userError, detail: err.detail });
     console.error(err && err.stack ? err.stack : err);
     return json_({ ok: false, error: 'server_error' });
   }
@@ -65,6 +91,20 @@ function handleRequest_(e) {
       return addWeight_(req.date, req.weight);
     case 'listWeights':
       return listWeights_(req.limit);
+    case 'load':
+      return load_(req.from, req.to, req.today);
+    case 'saveRecords':
+      return withLock_(() => saveRecords_(req.tab, req.records));
+    case 'deleteRecords':
+      return withLock_(() => deleteRecords_(req.tab, req.ids));
+    case 'saveProduct':
+      return withLock_(() => saveProduct_(req.productId, req.rows));
+    case 'deleteProduct':
+      return withLock_(() => deleteByKey_('영양제목록', '제품ID', [req.productId]));
+    case 'saveProfile':
+      return withLock_(() => saveProfile_(req.items));
+    case 'saveGoal':
+      return withLock_(() => saveGoal_(req.goal, req.today));
     case 'uploadTest':
       // 단축어 공유 시험용. 받은 이미지(base64) 크기만 돌려주고 저장하지 않음.
       return { ok: true, receivedChars: typeof req.image === 'string' ? req.image.length : 0 };
@@ -74,7 +114,87 @@ function handleRequest_(e) {
 }
 
 // ---------------------------------------------------------------------------
-// 요청 처리
+// 조회
+// ---------------------------------------------------------------------------
+
+/**
+ * 앱 화면에 필요한 데이터를 한 번에 돌려줌.
+ * - 기간(from~to)의 식단·운동·영양제기록
+ * - 프로필, 목표 전체(+지난 목표 요약), 영양제목록, 체중 전체
+ * 종료일이 지난 진행 목표는 여기서 '완료'로 닫음.
+ */
+function load_(from, to, today) {
+  if (!isValidDate_(from) || !isValidDate_(to) || from > to) fail_('invalid_range');
+  if (daysBetween_(from, to) > 62) fail_('invalid_range');
+  if (!isValidDate_(today)) today = todayInSheetTz_();
+
+  const meals = readTab_('식단');
+  const exercises = readTab_('운동');
+  const suppLogs = readTab_('영양제기록');
+  const weights = readTab_('체중').rows
+    .filter((r) => r['날짜'])
+    .map((r) => ({ date: r['날짜'], weight: r['체중_kg'] }))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+
+  let closed = withLock_(() => closeExpiredGoals_(today));
+  if (!Array.isArray(closed)) closed = []; // 잠금을 못 얻으면 다음 조회 때 닫음
+  const goals = readTab_('목표').rows.map(stripRow_);
+
+  // 지난 목표 요약: 실제 체중(기간 안 마지막 체중), 기록일 수
+  const recordDates = {};
+  [meals, exercises, suppLogs].forEach((t) => t.rows.forEach((r) => {
+    if (r['일시']) recordDates[r['일시'].slice(0, 10)] = true;
+  }));
+  weights.forEach((w) => { recordDates[w.date] = true; });
+  const allDates = Object.keys(recordDates);
+  const summaries = {};
+  goals.forEach((g) => {
+    if (g['상태'] === GOAL_ACTIVE || !g['시작일'] || !g['종료일']) return;
+    const inRange = (d) => d >= g['시작일'] && d <= g['종료일'];
+    const ws = weights.filter((w) => inRange(w.date) && w.weight !== null);
+    summaries[g['목표ID']] = {
+      actualWeight: ws.length ? ws[ws.length - 1].weight : null,
+      actualWeightDate: ws.length ? ws[ws.length - 1].date : null,
+      recordDays: allDates.filter(inRange).length,
+    };
+  });
+
+  const inPeriod = (r) => r['일시'] && r['일시'].slice(0, 10) >= from && r['일시'].slice(0, 10) <= to;
+  const profile = {};
+  readTab_('프로필').rows.forEach((r) => {
+    if (r['항목']) profile[r['항목']] = r['값'];
+  });
+
+  return {
+    ok: true,
+    today: today,
+    from: from,
+    to: to,
+    profile: profile,
+    goals: goals,
+    closedGoalIds: closed,
+    summaries: summaries,
+    products: readTab_('영양제목록').rows.map(stripRow_),
+    weights: weights,
+    meals: meals.rows.filter(inPeriod).map(stripRow_),
+    exercises: exercises.rows.filter(inPeriod).map(stripRow_),
+    suppLogs: suppLogs.rows.filter(inPeriod).map(stripRow_),
+  };
+}
+
+/** 최근 체중 기록을 날짜 내림차순으로 돌려줌. 시트에서 직접 고친 값도 그대로 읽음. */
+function listWeights_(limit) {
+  const n = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
+  const items = readTab_('체중').rows
+    .filter((r) => r['날짜'])
+    .map((r) => ({ date: r['날짜'], weight: r['체중_kg'] }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1))
+    .slice(0, n);
+  return { ok: true, items: items };
+}
+
+// ---------------------------------------------------------------------------
+// 저장
 // ---------------------------------------------------------------------------
 
 /** 체중을 날짜당 1행으로 저장함. 같은 날짜가 이미 있으면 값을 고침. */
@@ -87,69 +207,319 @@ function addWeight_(date, weight) {
   }
   const value = Math.round(kg * 10) / 10;
 
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
-  try {
-    const sheet = getTab_('체중');
-    const cols = headerIndex_(sheet);
-    const dateCol = cols['날짜'];
-    const weightCol = cols['체중_kg'];
-    if (dateCol === undefined || weightCol === undefined) {
+  return withLock_(() => {
+    const t = readTab_('체중');
+    if (t.cols['날짜'] === undefined || t.cols['체중_kg'] === undefined) {
       return { ok: false, error: 'missing_column' };
     }
-
-    const lastRow = sheet.getLastRow();
-    if (lastRow >= 2) {
-      const tz = sheet.getParent().getSpreadsheetTimeZone();
-      const dates = sheet.getRange(2, dateCol + 1, lastRow - 1, 1).getValues();
-      for (let i = 0; i < dates.length; i++) {
-        if (cellToDateString_(dates[i][0], tz) === date) {
-          sheet.getRange(i + 2, weightCol + 1).setValue(value);
-          return { ok: true, updated: true, date: date, weight: value };
-        }
-      }
+    const found = t.rows.find((r) => r['날짜'] === date);
+    if (found) {
+      t.sheet.getRange(found._row, t.cols['체중_kg'] + 1).setValue(value);
+      return { ok: true, updated: true, date: date, weight: value };
     }
-
-    const row = new Array(sheet.getLastColumn()).fill('');
-    row[dateCol] = date;
-    row[weightCol] = value;
-    sheet.getRange(lastRow + 1, 1, 1, row.length)
-      .setNumberFormats([row.map((_, i) => (i === dateCol ? '@' : 'General'))])
-      .setValues([row]);
+    appendRows_(t, [{ '날짜': date, '체중_kg': value }]);
     return { ok: true, updated: false, date: date, weight: value };
-  } finally {
-    lock.releaseLock();
-  }
+  });
 }
 
-/** 최근 체중 기록을 날짜 내림차순으로 돌려줌. 시트에서 직접 고친 값도 그대로 읽음. */
-function listWeights_(limit) {
-  const n = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
-  const sheet = getTab_('체중');
-  const cols = headerIndex_(sheet);
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return { ok: true, items: [] };
+/**
+ * 식단·운동·영양제기록을 기록ID 기준으로 저장함.
+ * 같은 기록ID가 있으면 그 행을 고치고, 없으면 새 행을 만듦.
+ */
+function saveRecords_(tab, records) {
+  const idCol = RECORD_TABS[tab];
+  if (!idCol) fail_('invalid_tab');
+  if (!Array.isArray(records) || !records.length || records.length > MAX_ROWS_PER_REQUEST) {
+    fail_('invalid_records');
+  }
+  const clean = records.map((r) => {
+    const row = sanitizeRow_(tab, r);
+    if (!row[idCol] || !row['일시']) fail_('invalid_records', idCol + '·일시 필요');
+    return row;
+  });
+  validateRequired_(tab, clean);
 
-  const tz = sheet.getParent().getSpreadsheetTimeZone();
-  const values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
-  const items = values
-    .map((r) => ({
-      date: cellToDateString_(r[cols['날짜']], tz),
-      weight: r[cols['체중_kg']] === '' ? null : Number(r[cols['체중_kg']]),
-    }))
-    .filter((it) => it.date)
-    .sort((a, b) => (a.date < b.date ? 1 : -1))
-    .slice(0, n);
-  return { ok: true, items: items };
+  const t = readTab_(tab);
+  const byId = {};
+  t.rows.forEach((r) => { if (r[idCol]) byId[r[idCol]] = r; });
+  const toAppend = [];
+  let updated = 0;
+  const seen = {};
+  clean.forEach((row) => {
+    if (seen[row[idCol]]) return; // 같은 요청 안의 중복도 1행만
+    seen[row[idCol]] = true;
+    const existing = byId[row[idCol]];
+    if (existing) {
+      writeRowAt_(t, existing._row, row);
+      updated++;
+    } else {
+      toAppend.push(row);
+    }
+  });
+  appendRows_(t, toAppend);
+  return { ok: true, added: toAppend.length, updated: updated };
+}
+
+function validateRequired_(tab, rows) {
+  rows.forEach((r) => {
+    if (tab === '식단' && !r['음식명']) fail_('invalid_records', '음식명 필요');
+    if (tab === '운동' && !r['종목']) fail_('invalid_records', '종목 필요');
+    if (tab === '영양제기록' && !r['제품ID']) fail_('invalid_records', '제품ID 필요');
+  });
+}
+
+function deleteRecords_(tab, ids) {
+  const idCol = RECORD_TABS[tab];
+  if (!idCol) fail_('invalid_tab');
+  return deleteByKey_(tab, idCol, ids);
+}
+
+/** 키 컬럼 값이 ids에 있는 행을 모두 지움. */
+function deleteByKey_(tab, keyCol, ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_ROWS_PER_REQUEST) fail_('invalid_ids');
+  const want = {};
+  ids.forEach((id) => { if (typeof id === 'string' && id) want[id] = true; });
+  const t = readTab_(tab);
+  const rowsToDelete = t.rows.filter((r) => want[r[keyCol]]).map((r) => r._row)
+    .sort((a, b) => b - a);
+  rowsToDelete.forEach((n) => t.sheet.deleteRow(n));
+  return { ok: true, deleted: rowsToDelete.length };
+}
+
+/**
+ * 영양제 제품 1개를 저장함. 성분 1개가 1행이므로 같은 제품ID의 행을 모두 바꿈.
+ * rows: [{제품명, 1회분량, 성분, 함량, 단위, 복용시간, 사용여부}, ...]
+ */
+function saveProduct_(productId, rows) {
+  if (typeof productId !== 'string' || !/^[\w-]{4,64}$/.test(productId)) fail_('invalid_product');
+  if (!Array.isArray(rows) || !rows.length || rows.length > 30) fail_('invalid_product');
+  const clean = rows.map((r) => {
+    const row = sanitizeRow_('영양제목록', r);
+    row['제품ID'] = productId;
+    if (!row['제품명']) fail_('invalid_product', '제품명 필요');
+    if (row['사용여부'] !== 'Y' && row['사용여부'] !== 'N') row['사용여부'] = 'Y';
+    return row;
+  });
+  const t = readTab_('영양제목록');
+  const old = t.rows.filter((r) => r['제품ID'] === productId).map((r) => r._row)
+    .sort((a, b) => b - a);
+  old.forEach((n) => t.sheet.deleteRow(n));
+  appendRows_(readTab_('영양제목록'), clean);
+  return { ok: true, replaced: old.length, saved: clean.length };
+}
+
+/** 프로필 항목을 '항목' 기준으로 저장함. */
+function saveProfile_(items) {
+  if (!items || typeof items !== 'object' || Array.isArray(items)) fail_('invalid_profile');
+  const keys = Object.keys(items).filter((k) => PROFILE_KEYS.indexOf(k) >= 0);
+  if (!keys.length) fail_('invalid_profile');
+  const t = readTab_('프로필');
+  const toAppend = [];
+  keys.forEach((k) => {
+    const v = cleanText_(items[k]);
+    const found = t.rows.find((r) => r['항목'] === k);
+    if (found) {
+      writeRowAt_(t, found._row, { '항목': k, '값': v });
+    } else {
+      toAppend.push({ '항목': k, '값': v });
+    }
+  });
+  appendRows_(t, toAppend);
+  return { ok: true, saved: keys.length };
+}
+
+/**
+ * 새 목표를 저장함. 진행 중 목표가 있으면 '변경됨'으로 바꿔 이력을 남기고,
+ * 새 목표를 '진행'으로 추가함. 진행 중 목표는 항상 1개.
+ */
+function saveGoal_(goal, today) {
+  if (!goal || typeof goal !== 'object') fail_('invalid_goal');
+  const row = sanitizeRow_('목표', goal);
+  if (!row['시작일'] || !row['종료일'] || row['종료일'] <= row['시작일']) fail_('invalid_goal', '기간');
+  if (isValidDate_(today) && row['종료일'] < today) fail_('invalid_goal', '종료일이 지남');
+  ['시작체중_kg', '목표체중_kg'].forEach((k) => {
+    if (row[k] === '' || row[k] < 20 || row[k] > 300) fail_('invalid_goal', k);
+  });
+  if (row['목표_kcal'] === '' || row['목표_kcal'] < 800 || row['목표_kcal'] > 6000) {
+    fail_('invalid_goal', '목표_kcal');
+  }
+  ['탄수화물_g', '단백질_g', '지방_g', '당류_g'].forEach((k) => {
+    if (row[k] !== '' && (row[k] < 0 || row[k] > 2000)) fail_('invalid_goal', k);
+  });
+  row['목표ID'] = 'G' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+  row['상태'] = GOAL_ACTIVE;
+
+  const t = readTab_('목표');
+  t.rows.forEach((r) => {
+    if (r['상태'] === GOAL_ACTIVE) writeCell_(t, r._row, '상태', GOAL_CHANGED);
+  });
+  appendRows_(t, [row]);
+  return { ok: true, goalId: row['목표ID'] };
+}
+
+/** 종료일이 지난 진행 목표를 '완료'로 바꾸고 그 ID 목록을 돌려줌. */
+function closeExpiredGoals_(today) {
+  const t = readTab_('목표');
+  const closed = [];
+  t.rows.forEach((r) => {
+    if (r['상태'] === GOAL_ACTIVE && r['종료일'] && r['종료일'] < today) {
+      writeCell_(t, r._row, '상태', GOAL_DONE);
+      closed.push(r['목표ID']);
+    }
+  });
+  return closed;
 }
 
 // ---------------------------------------------------------------------------
-// 시트 준비 (편집기에서 직접 1회 실행)
+// 시트 읽기·쓰기 도우미
+// ---------------------------------------------------------------------------
+
+/**
+ * 탭 전체를 머리글 이름 기준의 객체 배열로 읽음. 시트에서 열 순서를 바꿔도 동작함.
+ * 각 행에는 시트 행 번호(_row)가 붙음.
+ */
+function readTab_(name) {
+  const sheet = getTab_(name);
+  const cols = headerIndex_(sheet);
+  const types = {};
+  SCHEMA[name].forEach((c) => { types[c[0]] = c[1]; });
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  const rows = [];
+  if (lastRow >= 2 && lastCol > 0) {
+    const tz = sheet.getParent().getSpreadsheetTimeZone();
+    const values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    values.forEach((v, i) => {
+      if (v.every((x) => x === '' || x === null)) return;
+      const obj = { _row: i + 2 };
+      Object.keys(types).forEach((h) => {
+        const idx = cols[h];
+        obj[h] = idx === undefined ? fromCell_('', types[h], tz) : fromCell_(v[idx], types[h], tz);
+      });
+      rows.push(obj);
+    });
+  }
+  return { name: name, sheet: sheet, cols: cols, types: types, rows: rows };
+}
+
+function fromCell_(v, type, tz) {
+  if (type === 'num') {
+    if (v === '' || v === null) return null;
+    const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, '').trim());
+    return isFinite(n) ? n : null;
+  }
+  if (type === 'date') return cellToDateString_(v, tz);
+  if (type === 'datetime') return cellToDateTimeString_(v, tz);
+  if (isDate_(v)) return Utilities.formatDate(v, tz, 'yyyy-MM-dd HH:mm');
+  const s = v === null ? '' : String(v);
+  return /^'[=+@]/.test(s) ? s.slice(1) : s; // cleanText_가 붙인 따옴표 제거
+}
+
+/** 앱에서 받은 값을 컬럼 종류에 맞게 검사·정리함. 모르는 숫자는 빈칸으로 둠. */
+function sanitizeRow_(tab, input) {
+  if (!input || typeof input !== 'object') fail_('invalid_records');
+  const out = {};
+  SCHEMA[tab].forEach((c) => {
+    const name = c[0];
+    const type = c[1];
+    const v = input[name];
+    if (type === 'num') {
+      if (v === undefined || v === null || v === '') {
+        out[name] = '';
+      } else {
+        const n = Number(v);
+        if (typeof v === 'boolean' || !isFinite(n) || n < 0 || n > 100000) fail_('invalid_number', name);
+        out[name] = Math.round(n * 100) / 100;
+      }
+    } else if (type === 'date') {
+      if (v === undefined || v === null || v === '') {
+        out[name] = '';
+      } else if (isValidDate_(v)) {
+        out[name] = v;
+      } else {
+        fail_('invalid_date', name);
+      }
+    } else if (type === 'datetime') {
+      if (v === undefined || v === null || v === '') {
+        out[name] = '';
+      } else if (isValidDateTime_(v)) {
+        out[name] = v;
+      } else {
+        fail_('invalid_date', name);
+      }
+    } else {
+      out[name] = cleanText_(v);
+    }
+  });
+  return out;
+}
+
+function cleanText_(v) {
+  if (v === undefined || v === null) return '';
+  let s = String(v).slice(0, MAX_TEXT);
+  // 시트가 수식으로 해석하지 않도록 함
+  if (/^[=+@]/.test(s)) s = "'" + s;
+  return s;
+}
+
+/** 객체를 시트 행 배열로 바꿈. 스키마에 없는 사용자 추가 열은 기존 값을 유지함. */
+function toRowArray_(t, obj, base) {
+  const width = Math.max(t.sheet.getLastColumn(), 1);
+  const row = base ? base.slice(0, width) : new Array(width).fill('');
+  while (row.length < width) row.push('');
+  Object.keys(obj).forEach((h) => {
+    const idx = t.cols[h];
+    if (idx !== undefined) row[idx] = obj[h];
+  });
+  return row;
+}
+
+function formatsFor_(t, width) {
+  const f = new Array(width).fill('General');
+  Object.keys(t.types).forEach((h) => {
+    const idx = t.cols[h];
+    if (idx !== undefined && idx < width && t.types[h] !== 'num') f[idx] = '@';
+  });
+  return f;
+}
+
+function appendRows_(t, objs) {
+  if (!objs.length) return;
+  const rows = objs.map((o) => toRowArray_(t, o));
+  const width = rows[0].length;
+  const start = t.sheet.getLastRow() + 1;
+  const formats = rows.map(() => formatsFor_(t, width));
+  t.sheet.getRange(start, 1, rows.length, width).setNumberFormats(formats).setValues(rows);
+}
+
+function writeRowAt_(t, rowNum, obj) {
+  const width = Math.max(t.sheet.getLastColumn(), 1);
+  const range = t.sheet.getRange(rowNum, 1, 1, width);
+  const current = range.getValues()[0];
+  const row = toRowArray_(t, obj, current);
+  range.setNumberFormats([formatsFor_(t, width)]).setValues([row]);
+}
+
+function writeCell_(t, rowNum, header, value) {
+  const idx = t.cols[header];
+  if (idx === undefined) fail_('missing_column', header);
+  t.sheet.getRange(rowNum, idx + 1).setValue(value);
+}
+
+function stripRow_(r) {
+  const o = {};
+  Object.keys(r).forEach((k) => { if (k !== '_row') o[k] = r[k]; });
+  return o;
+}
+
+// ---------------------------------------------------------------------------
+// 시트 준비 (편집기에서 직접 실행)
 // ---------------------------------------------------------------------------
 
 /**
  * 탭 8개와 한글 컬럼 머리글을 만듦.
  * 이미 있는 탭은 지우지 않고, 머리글 행이 비어 있을 때만 채움.
+ * 날짜·ID 같은 글자 컬럼은 시트가 자동 변환하지 않도록 텍스트 서식으로 맞춤.
  */
 function setupSheets() {
   const ss = openSpreadsheet_();
@@ -172,9 +542,10 @@ function setupSheets() {
       if (missing.length) report.push(name + ': 없는 컬럼 ' + missing.join(', '));
     }
 
-    (TEXT_COLUMNS[name] || []).forEach((col) => {
-      const idx = headers.indexOf(col);
-      if (idx >= 0) sheet.getRange(2, idx + 1, sheet.getMaxRows() - 1, 1).setNumberFormat('@');
+    const cols = headerIndex_(sheet);
+    SCHEMA[name].forEach((c) => {
+      if (c[1] === 'num' || cols[c[0]] === undefined || sheet.getMaxRows() < 2) return;
+      sheet.getRange(2, cols[c[0]] + 1, sheet.getMaxRows() - 1, 1).setNumberFormat('@');
     });
     report.push(name + (created ? ': 새로 만듦' : ': 이미 있음'));
   });
@@ -218,8 +589,25 @@ function safeEqual_(a, b) {
 }
 
 // ---------------------------------------------------------------------------
-// 도우미
+// 기타 도우미
 // ---------------------------------------------------------------------------
+
+function fail_(code, detail) {
+  const e = new Error(code);
+  e.userError = code;
+  e.detail = detail;
+  throw e;
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, error: 'busy' };
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 function parseBody_(e) {
   if (!e || !e.postData || typeof e.postData.contents !== 'string') return null;
@@ -232,10 +620,13 @@ function parseBody_(e) {
   }
 }
 
+let SS_CACHE_ = null;
 function openSpreadsheet_() {
+  if (SS_CACHE_) return SS_CACHE_;
   const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
   if (!id) throw new Error('스크립트 속성 SHEET_ID가 없음');
-  return SpreadsheetApp.openById(id);
+  SS_CACHE_ = SpreadsheetApp.openById(id);
+  return SS_CACHE_;
 }
 
 function getTab_(name) {
@@ -256,19 +647,47 @@ function headerIndex_(sheet) {
   return map;
 }
 
+function isDate_(v) {
+  return Object.prototype.toString.call(v) === '[object Date]';
+}
+
 function isValidDate_(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const d = new Date(s + 'T00:00:00Z');
   return !isNaN(d) && d.toISOString().slice(0, 10) === s;
 }
 
+function isValidDateTime_(s) {
+  if (typeof s !== 'string') return false;
+  const m = s.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/);
+  return !!m && isValidDate_(m[1]) && Number(m[2]) < 24 && Number(m[3]) < 60;
+}
+
+function daysBetween_(a, b) {
+  return Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
+}
+
+function todayInSheetTz_() {
+  return Utilities.formatDate(new Date(), openSpreadsheet_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+}
+
 /** 시트에서 직접 입력해 날짜 객체가 된 셀도 YYYY-MM-DD로 맞춤. */
 function cellToDateString_(v, tz) {
-  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
-  const s = String(v).trim().replace(/[./]/g, '-');
-  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isDate_(v)) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  const s = String(v === null ? '' : v).trim().replace(/[./]/g, '-');
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (!m) return '';
   return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+}
+
+/** 일시 셀을 YYYY-MM-DD HH:mm으로 맞춤. 시간이 없으면 00:00으로 봄. */
+function cellToDateTimeString_(v, tz) {
+  if (isDate_(v)) return Utilities.formatDate(v, tz, 'yyyy-MM-dd HH:mm');
+  const s = String(v === null ? '' : v).trim().replace(/[./]/g, '-').replace('T', ' ');
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (!m) return '';
+  const p = (x) => ('0' + x).slice(-2);
+  return m[1] + '-' + p(m[2]) + '-' + p(m[3]) + ' ' + p(m[4] || '0') + ':' + (m[5] || '00');
 }
 
 function json_(obj) {
