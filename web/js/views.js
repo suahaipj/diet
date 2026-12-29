@@ -220,8 +220,8 @@ export function renderToday(el) {
     ${goal ? `
     <section class="card kcal-card" role="button" tabindex="0" data-act="toggle-meals" aria-expanded="${todayMealsOpen}" aria-label="칼로리. 눌러서 먹은 음식 ${todayMealsOpen ? '접기' : '보기'}">
       <div>
-        <h3 class="label">남은 칼로리</h3>
-        <p class="big">${left >= 0 ? fmt(left) : fmt(-left)}<small> kcal${left < 0 ? ' 넘음' : ''}</small></p>
+        <h3 class="label">${left < 0 ? '초과한 칼로리' : '남은 칼로리'}</h3>
+        <p class="big">${left >= 0 ? fmt(left) : fmt(-left)}<small> kcal</small>${left < 0 ? '<span class="over-tag">초과</span>' : ''}</p>
         <p class="muted">목표 ${fmt(goalKcal)} · 먹음 ${sv(s['칼로리_kcal'])}${s['칼로리_kcal'].missing ? ` <small>(빈칸 ${s['칼로리_kcal'].missing}개)</small>` : ''}</p>
       </div>
       ${kcalRing(eaten, goalKcal)}

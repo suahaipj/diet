@@ -24,7 +24,8 @@
   --ring-b: #0f7d6b;
   --ring-track: #e6e9ed;
   --ring-over: #0b6e5e;  /* 목표를 넘은 만큼 겹쳐 그리는 진한 색 */
-  --ring-soft: #b9e9de;  /* 넘었을 때 꽉 찬 바퀴의 연한 청록 */
+  --ring-soft: #b9e9de;
+  --over: #dc2626;      /* 칼로리 초과 표시 빨강 */  /* 넘었을 때 꽉 찬 바퀴의 연한 청록 */
   --chart-line: #8d96a1;
   --period: #e7a3b1;        /* 생리 표시 (옅은 장밋빛, 강조색 외 유일한 색) */
   --period-bg: rgba(231, 163, 177, 0.22);
@@ -64,6 +65,7 @@
     --ring-track: #2a3542;
     --ring-over: #6ee7d0;
     --ring-soft: #1d4f48;
+    --over: #f87171;
     --chart-line: #8e99a6;
     --period: #e9a6b5;
     --period-bg: rgba(233, 166, 181, 0.18);
@@ -596,3 +598,7 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 /* 지난 인바디 목록: 날짜 아래 값 한 줄 */
 .col-btn > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .col-btn small { font-size: 0.78rem; }
+
+/* 칼로리 초과: 빨간 글씨 표시 */
+.over-tag { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: middle;
+  font-size: 0.8rem; font-weight: 700; color: var(--over); background: color-mix(in srgb, var(--over) 12%, transparent); }
