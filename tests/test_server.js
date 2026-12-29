@@ -367,6 +367,9 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
     const sent = JSON.parse(env.fetchLog[env.fetchLog.length - 1].opts.payload);
     assert.strictEqual(sent.contents[0].parts[1].inline_data.data, IMG, '사진은 AI에만 보냄');
     assert.strictEqual(env.fetchLog[env.fetchLog.length - 1].opts.headers['x-goog-api-key'], 'fake-key');
+    const item = sent.generationConfig.responseSchema.properties.items.items;
+    assert.ok(item.required.includes('est'), 'est 칸을 빼먹지 않게 필수');
+    assert.deepStrictEqual(item.properties.est.required, ['kcal', 'carb', 'protein', 'fat', 'sugar', 'sodium', 'fiber']);
   });
   t('DB 키가 있으면 식약처 DB 값을 100g당으로 환산해 씀, 없는 음식만 AI 추정', () => {
     P.FOODDB_KEY = 'fake/db+key=';

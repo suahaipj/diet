@@ -28,7 +28,8 @@ const MEAL_SYSTEM_PROMPT = [
   '5. "두 숟가락", "반 공기" 같은 표현은 g으로 바꾸고 conversion에 "밥 두 숟가락 → 40g"처럼 적는다. 사용자에게 g을 묻지 않는다.',
   '   기본 환산: 밥 1공기 210g, 밥 1숟가락 20g, 국·탕 1인분 250g, 찌개 1인분 200g, 배추김치 1회분 40g. 표에 없으면 추정한다.',
   '6. grams는 가장 그럴듯한 값, gramsMin·gramsMax는 추정 범위다. 확실하면 셋을 같게 둔다.',
-  '7. est에는 그 음식 100g당 영양값 추정치를 넣는다(DB에 없을 때만 쓰임). 모르는 항목은 null로 둔다. 0으로 채우지 않는다.',
+  '7. 먹은 음식마다 est를 반드시 채운다: 그 음식 100g당 kcal, carb(탄수화물 g), protein(단백질 g), fat(지방 g), sugar(당류 g), sodium(나트륨 mg), fiber(식이섬유 g).',
+  '   흔한 음식은 일반적인 영양 성분표 수준으로 추정할 수 있으므로 kcal·carb·protein·fat은 숫자로 채운다. 정말 짐작할 수 없는 항목만 null. 모른다고 0을 넣지 않는다.',
   '8. 소스·기름·음료처럼 사진에 안 보이는데 양이 크게 달라질 수 있으면 question에 한 번만 짧게 묻는다. 아니면 question은 빈 문자열.',
   '9. 현재 확인 카드(previous)가 주어지면 사용자의 새 말을 그 목록에 적용한 "전체 목록"을 돌려준다. 새 기록을 따로 만들지 않는다.',
   '10. 어떤 음식을 말하는지 불분명할 때만 question으로 되묻는다.',
@@ -62,9 +63,11 @@ const MEAL_SCHEMA = {
               sodium: { type: 'NUMBER', nullable: true },
               fiber: { type: 'NUMBER', nullable: true },
             },
+            // 필수로 두지 않으면 모델이 칸을 빼먹을 수 있음 (실제 앱에서 탄단지당이 비어 고침). 모를 때는 null 허용
+            required: ['kcal', 'carb', 'protein', 'fat', 'sugar', 'sodium', 'fiber'],
           },
         },
-        required: ['name', 'searchName', 'grams', 'eaten'],
+        required: ['name', 'searchName', 'grams', 'gramsMin', 'gramsMax', 'eaten', 'conversion', 'est'],
       },
     },
     question: { type: 'STRING' },
@@ -89,6 +92,15 @@ function aiAnalyzeMeal_(input) {
   const out = geminiJson_(MEAL_SYSTEM_PROMPT, parts, MEAL_SCHEMA);
   if (!out || !Array.isArray(out.items)) aiFail_('ai_bad_json');
   return { items: out.items, question: typeof out.question === 'string' ? out.question : '' };
+}
+
+/**
+ * 편집기에서 ▶ 실행하는 점검: 글만으로 분석해 AI가 돌려준 원래 값(est 포함)을 로그에 보여 줌.
+ * 하루 AI 한도에는 세지 않음. 시트에 쓰지 않음.
+ */
+function checkMeal() {
+  const out = aiAnalyzeMeal_({ note: '점심에 콩나물국밥 한 그릇이랑 깍두기 조금', previous: [] });
+  console.log(geminiModel_() + '\n' + JSON.stringify(out, null, 2));
 }
 
 /** 키·모델이 동작하는지 짧게 확인함 (설정 점검용) */
