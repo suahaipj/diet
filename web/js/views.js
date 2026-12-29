@@ -394,7 +394,8 @@ function weightChart(weights, goal, body = []) {
   const line = pts.map((p) => `${x(p.date).toFixed(1)},${y(p.weight).toFixed(1)}`).join(' ');
   const r = pts.length > 120 ? 1.6 : 3;
   const hasInbody = pts.some((p) => inbodyDates.has(p.date));
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록">
+  return `<div class="chart-wrap" data-chart>
+  <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록. 점을 누르면 자세히 보임">
     <text x="4" y="${y(yMax) + 4}" class="axis">${yMax}</text>
     <text x="4" y="${y(yMin) + 4}" class="axis">${yMin}</text>
     <line x1="${pad.l}" y1="${H - pad.b}" x2="${W - pad.r}" y2="${H - pad.b}" class="base"/>
@@ -403,10 +404,46 @@ function weightChart(weights, goal, body = []) {
     ${plan ? `<line x1="${x(plan.a)}" y1="${y(plan.wa)}" x2="${x(plan.b)}" y2="${y(plan.wb)}" class="plan"/>` : ''}
     ${pts.length > 1 ? `<polyline points="${line}" class="line"/>` : ''}
     ${pts.map((p) => inbodyDates.has(p.date)
-      ? `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="4.5" class="pt-inbody"><title>${esc(p.date)} ${esc(p.weight)}kg (인바디)</title></circle>`
-      : `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="${r}" class="pt"><title>${esc(p.date)} ${esc(p.weight)}kg</title></circle>`).join('')}
+      ? `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="4.5" class="pt-inbody" data-date="${esc(p.date)}"></circle>`
+      : `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="${r}" class="pt" data-date="${esc(p.date)}"></circle>`).join('')}
   </svg>
+  <div class="chart-tip" hidden></div>
+  </div>
   <p class="muted small">${[plan ? '점선: 목표 계획선' : '', hasInbody ? '○ 인바디 측정' : ''].filter(Boolean).join(' · ')}</p>`;
+}
+
+/** 그래프를 누른 위치에서 가장 가까운 점의 날짜·체중·인바디 값을 말풍선으로 보여 줌 */
+function showChartTip(wrap, clientX) {
+  const svg = wrap.querySelector('svg');
+  const dots = [...svg.querySelectorAll('[data-date]')];
+  if (!dots.length) return;
+  let best = null;
+  let bestD = Infinity;
+  dots.forEach((c) => {
+    const r = c.getBoundingClientRect();
+    const d = Math.abs(r.left + r.width / 2 - clientX);
+    if (d < bestD) { bestD = d; best = c; }
+  });
+  const date = best.dataset.date;
+  const st = store.state;
+  const w = st.weights.find((x) => x.date === date);
+  const b = st.body.find((x) => x['날짜'] === date) || {};
+  const extra = INBODY_KEYS.filter((k) => toNum(b[k.key]) !== null)
+    .map((k) => `<div><span>${k.name}</span><b>${fmt(toNum(b[k.key]), k.digits)}${k.unit ? ' ' + k.unit : ''}</b></div>`).join('');
+  const tip = wrap.querySelector('.chart-tip');
+  tip.innerHTML = `<div class="tip-date">${esc(dateLabel(date))}${extra ? ' <span class="tag">인바디</span>' : ''}</div>
+    <div class="tip-main">${w ? fmt(w.weight, 1) : '—'} kg</div>
+    ${extra ? `<div class="tip-grid">${extra}</div>` : ''}
+    ${b['메모'] ? `<div class="muted small">${esc(b['메모'])}</div>` : ''}`;
+  dots.forEach((c) => c.classList.toggle('sel', c === best));
+  tip.hidden = false;
+  const wr = wrap.getBoundingClientRect();
+  const br = best.getBoundingClientRect();
+  const cx = br.left + br.width / 2 - wr.left;
+  const tw = tip.offsetWidth;
+  tip.style.left = `${Math.max(0, Math.min(wr.width - tw, cx - tw / 2))}px`;
+  const top = br.top - wr.top - tip.offsetHeight - 10;
+  tip.style.top = `${top < 0 ? br.bottom - wr.top + 10 : top}px`;
 }
 
 function chartRangeSeg() {
@@ -510,6 +547,12 @@ export function renderGoal(el) {
 
 export function bindGoal(el, { openSettings }) {
   el.addEventListener('click', (e) => {
+    const cw = e.target.closest('[data-chart]');
+    if (cw) {
+      if (e.target.closest('.chart-tip')) { cw.querySelector('.chart-tip').hidden = true; cw.querySelectorAll('.sel').forEach((c) => c.classList.remove('sel')); return; }
+      showChartTip(cw, e.clientX);
+      return;
+    }
     const rb = e.target.closest('[data-range]');
     if (rb) { setChartRange(rb.dataset.range); renderGoal(el); return; }
     const act = e.target.closest('[data-act]');

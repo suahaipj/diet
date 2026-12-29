@@ -228,6 +228,18 @@ small, .small { font-size: 0.82rem; }
 .chart .line { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
 .chart .pt { fill: var(--text); }
 .chart .pt-inbody { fill: var(--card-bg); stroke: var(--text); stroke-width: 2; }
+.chart-wrap { position: relative; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.chart .sel { stroke: var(--ring-b); stroke-width: 3; r: 6; }
+.chart-tip {
+  position: absolute; z-index: 2; min-width: 120px; max-width: 220px; padding: 8px 10px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,0.15);
+  font-size: 0.82rem; pointer-events: auto;
+}
+.tip-date { color: var(--muted); font-size: 0.78rem; }
+.tip-main { font-size: 1.05rem; font-weight: 800; margin: 2px 0; }
+.tip-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; margin-top: 4px; }
+.tip-grid div { display: flex; flex-direction: column; }
+.tip-grid span { color: var(--muted); font-size: 0.72rem; }
 .range-seg { display: flex; gap: 2px; padding: 2px; margin-bottom: 8px; border-radius: 10px; background: var(--surface-2); }
 .range-seg button {
   flex: 1; min-height: 32px; border: none; border-radius: 8px; background: none; color: var(--muted);
