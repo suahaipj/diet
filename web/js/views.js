@@ -379,43 +379,39 @@ function renderMonth(el) {
     </section>`;
 }
 
-/** 캘린더 아래 그날 간단 기록. 체중·칼로리 / 탄·단·지 / 운동·생리 / 메모 순서, 칸 위치 고정 */
+/** 캘린더 아래 그날 간단 기록. 3칸 격자(이름 위·숫자 아래): 체중·kcal·운동 / 탄수화물·단백질·지방, 그다음 생리·메모 */
 function daySummary(date, plan, weightDays, inbodyDays) {
   const st = store.state;
   const day = st.days.get(date);
   const loaded = st.loaded.has(date);
-  const cell = (k, v) => (v ? `<div class="ds-cell"><span class="k">${esc(k)}</span> <span class="v">${esc(v)}</span></div>` : '<div class="ds-cell"></div>');
-  const rows = [];
+  const stat = (k, v) => `<div class="ds-stat"><span class="k">${esc(k)}</span><span class="v">${v ? esc(v) : '—'}</span></div>`;
+  const line = (k, v) => `<p class="ds-line"><span class="k">${esc(k)}</span> ${esc(v)}</p>`;
+  const parts = [];
 
   const w = st.weights.find((x) => x.date === date);
   const weightText = w ? `${fmt(w.weight, 1)}kg${inbodyDays.has(date) ? ' · 인바디' : ''}` : '';
   let kcalText = '';
-  let macros = null;
+  let s = null;
   if (day && day.meals.length) {
-    const s = sumNutrients(day.meals);
+    s = sumNutrients(day.meals);
     const g = store.goalOn(date);
     const goalKcal = g ? toNum(g['목표_kcal']) : null;
     kcalText = `${sv(s['칼로리_kcal'])}${goalKcal ? ` / ${fmt(goalKcal)}` : ''}`;
-    macros = [['탄수화물', s['탄수화물_g']], ['단백질', s['단백질_g']], ['지방', s['지방_g']]];
   }
-  if (weightText || kcalText) rows.push(`<div class="ds-row two">${cell('체중', weightText)}${cell('kcal', kcalText)}</div>`);
-  if (macros) {
-    // 지방이 오른쪽 칸(칼로리·생리)과 같은 세로줄에 오도록 왼쪽 칸에 탄수화물·단백질을 둠
-    const m = macros.map(([k, v]) => `<span class="ds-m"><span class="k">${k}</span> <span class="v">${sv(v)}g</span></span>`);
-    rows.push(`<div class="ds-row two"><div class="ds-cell ds-pair">${m[0]}${m[1]}</div><div class="ds-cell">${m[2]}</div></div>`);
-  }
-
   let exText = '';
   if (day && day.exercises.length) {
     const n = day.exercises.length;
     exText = `${day.exercises[0]['종목']}${n > 1 ? ` 외 ${n - 1}개` : ''}`;
   }
-  const pd = periodDay(plan, date);
-  const perText = !pd ? '' : pd.kind === 'actual' ? `${pd.day}일째` : pd.kind === 'predicted' ? `예정 (${pd.day}일째)` : '배란 예정일';
-  if (exText || perText) rows.push(`<div class="ds-row two">${cell('운동', exText)}${cell('생리', perText)}</div>`);
+  if (weightText || kcalText || exText) parts.push(`<div class="ds-grid">${stat('체중', weightText)}${stat('kcal', kcalText)}${stat('운동', exText)}</div>`);
+  if (s) {
+    parts.push(`<div class="ds-grid">${stat('탄수화물', `${sv(s['탄수화물_g'])}g`)}${stat('단백질', `${sv(s['단백질_g'])}g`)}${stat('지방', `${sv(s['지방_g'])}g`)}</div>`);
+  }
 
+  const pd = periodDay(plan, date);
+  if (pd) parts.push(line('생리', pd.kind === 'actual' ? `${pd.day}일째` : pd.kind === 'predicted' ? `예정 (${pd.day}일째)` : '배란 예정일'));
   const memo = store.memoOn(date);
-  if (memo) rows.push(`<div class="ds-row">${cell('메모', memo)}</div>`);
+  if (memo) parts.push(line('메모', memo));
 
   return `
     <section class="card day-sum" aria-label="${esc(dateLabel(date))} 요약">
@@ -423,7 +419,7 @@ function daySummary(date, plan, weightDays, inbodyDays) {
         <h3>${esc(dateLabel(date))}</h3>
         <button type="button" class="link" data-detail="${esc(date)}">자세히 보기 ›</button>
       </div>
-      ${rows.length ? rows.join('') : `<p class="empty">${loaded ? '기록 없음' : '불러오는 중…'}</p>`}
+      ${parts.length ? parts.join('') : `<p class="empty">${loaded ? '기록 없음' : '불러오는 중…'}</p>`}
     </section>`;
 }
 
