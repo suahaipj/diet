@@ -396,7 +396,7 @@ function daySummary(date, plan, weightDays, inbodyDays) {
     const g = store.goalOn(date);
     const goalKcal = g ? toNum(g['목표_kcal']) : null;
     kcalText = `${sv(s['칼로리_kcal'])}${goalKcal ? ` / ${fmt(goalKcal)}` : ''} kcal`;
-    macros = [['탄', s['탄수화물_g']], ['단', s['단백질_g']], ['지', s['지방_g']]];
+    macros = [['탄수화물', s['탄수화물_g']], ['단백질', s['단백질_g']], ['지방', s['지방_g']]];
   }
   if (weightText || kcalText) rows.push(`<div class="ds-row two">${cell('체중', weightText)}${cell('칼로리', kcalText)}</div>`);
   if (macros) {
