@@ -4,7 +4,7 @@ import {
   daysBetween, addDays, localDateString, localTimeString, estimateBurn, weightOn,
   periodPlan, periodDay, periodLine, workDayOf, isNightMode, setNightMode, realDateFor,
 } from './calc.js';
-import { esc, fmt, dateLabel, shortDate, toast, busy } from './ui.js';
+import { esc, fmt, dateLabel, shortDate, toast, busy, openSheet } from './ui.js';
 import * as store from './store.js';
 import { errorText } from './api.js';
 import {
@@ -853,8 +853,7 @@ export function renderGoal(el) {
   const goal = store.activeGoal();
   const today = localDateString();
   const lw = store.latestWeight();
-  const past = st.goals.filter((g) => g['상태'] !== '진행')
-    .sort((a, b) => (a['시작일'] < b['시작일'] ? 1 : -1));
+  const past = pastGoals();
 
   let goalCard;
   if (goal) {
@@ -894,26 +893,33 @@ export function renderGoal(el) {
     </section>
     ${inbodyCard(st.body)}
     <section class="card">
-      <h3>지난 목표</h3>
-      ${past.length ? `<ul class="list compact">${past.map((g) => {
-        const s = st.summaries[g['목표ID']] || {};
-        return `<li class="list-row col">
-          <span><span class="tag ${g['상태'] === '완료' ? '' : 'muted-tag'}">${esc(g['상태'])}</span>
-            ${esc(g['시작일'])} ~ ${esc(g['종료일'])}</span>
-          <small class="muted">${fmt(g['시작체중_kg'], 1)} → 목표 ${fmt(g['목표체중_kg'], 1)}kg
-            · 실제 ${s.actualWeight != null ? fmt(s.actualWeight, 1) + 'kg' : '—'} · 기록 ${fmt(s.recordDays)}일 · ${fmt(g['목표_kcal'])}kcal</small>
-        </li>`;
-      }).join('')}</ul>` : '<p class="empty">지난 목표 없음</p>'}
-    </section>
-    <section class="card">
       <h3>설정</h3>
       <ul class="list compact">
+        <li><button type="button" class="list-btn" data-act="past-goals"><span>지난 목표${past.length ? ` <small class="muted">${past.length}개</small>` : ''}</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="supps"><span>영양제 관리</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="settings"><span>연결 설정</span><span aria-hidden="true">›</span></button></li>
         <li><label class="list-row night-row"><span>야간 근무 모드<small class="muted">하루를 낮 12시에 나누고 끼니 시간을 12시간 밂. 이 기기에만 적용</small></span>
           <input type="checkbox" class="switch" data-night ${isNightMode() ? 'checked' : ''}></label></li>
       </ul>
     </section>`;
+}
+
+function pastGoals() {
+  return store.state.goals.filter((g) => g['상태'] !== '진행')
+    .sort((a, b) => (a['시작일'] < b['시작일'] ? 1 : -1));
+}
+
+/** 지난 목표 목록 (설정 → 지난 목표에서만 봄) */
+function pastGoalsHtml(past, summaries) {
+  return `${past.length ? `<ul class="list compact">${past.map((g) => {
+        const s = summaries[g['목표ID']] || {};
+        return `<li class="list-row col">
+          <span><span class="tag ${g['상태'] === '완료' ? '' : 'muted-tag'}">${esc(g['상태'])}</span>
+            ${esc(g['시작일'])} ~ ${esc(g['종료일'])}</span>
+          <small class="muted">${fmt(g['시작체중_kg'], 1)} → 목표 ${fmt(g['목표체중_kg'], 1)}kg
+            · 실제 ${s.actualWeight != null ? fmt(s.actualWeight, 1) + 'kg' : '—'} · 기록 ${fmt(s.recordDays)}일 · ${fmt(g['목표_kcal'])}kcal</small>
+        </li>`;
+      }).join('')}</ul>` : '<p class="empty">지난 목표 없음</p>'}`;
 }
 
 export function bindGoal(el, { openSettings }) {
@@ -942,5 +948,6 @@ export function bindGoal(el, { openSettings }) {
     if (a === 'inbody') openBodyForm();
     if (a === 'supps') openSupplementManager();
     if (a === 'settings') openSettings();
+    if (a === 'past-goals') openSheet('지난 목표', pastGoalsHtml(pastGoals(), store.state.summaries));
   });
 }
