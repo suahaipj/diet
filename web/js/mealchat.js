@@ -161,12 +161,22 @@ export function openMealChat({ date } = {}) {
       if (!r.ok) {
         chat.messages.push({ role: 'ai', text: `분석하지 못함: ${errorText(r)}`, error: true });
       } else {
-        chat.card = buildCard(r, followUp ? card : null, { date, note, photo: !!photo });
         const ai = [];
+        // 다른 때 먹은 새 식사: 이전 카드는 닫고 새 카드를 만듦 (이전 카드의 기록을 덮어쓰지 않게)
+        const asNew = !followUp || r.newMeal;
+        if (followUp && r.newMeal) {
+          if (!card.saved && card.items.some((x) => x.eaten)) {
+            if (confirm('이전 카드를 아직 저장하지 않았음. 먼저 저장할까요? (취소하면 이전 카드는 버림)')) {
+              const sr = await saveCard(card);
+              ai.push(sr.ok ? `이전 카드 ${sr.count}개 저장함` : `이전 카드 저장 실패: ${errorText(sr)}`);
+            } else ai.push('이전 카드는 버림');
+          } else if (card.saved) ai.push(`이전 카드(${cardLabel(card)})는 저장된 채로 닫음`);
+        }
+        chat.card = buildCard(r, asNew ? null : card, { date, note, photo: !!photo });
         const whenText = applyWhen(chat.card, r.when);
         if (whenText) ai.push(whenText);
         if (r.question) ai.push(r.question);
-        ai.push(followUp ? (card.saved ? '고친 내용을 카드에 반영함. 맞으면 다시 저장을 눌러 주셈' : '카드에 반영함') : '아래 카드를 확인하고 저장을 눌러 주셈');
+        ai.push(!asNew ? (card.saved ? '고친 내용을 카드에 반영함. 맞으면 다시 저장을 눌러 주셈' : '카드에 반영함') : '새 카드를 확인하고 저장을 눌러 주셈');
         if (!r.dbReady) ai.push('(식약처 DB 키가 없어 영양값은 모두 AI 추정임)');
         chat.messages.push({ role: 'ai', text: ai.join('\n') });
       }
@@ -176,6 +186,15 @@ export function openMealChat({ date } = {}) {
 
     sheet.addEventListener('click', async (e) => {
       if (e.target.closest('[data-unphoto]')) { pendingPhoto = null; drawPhoto(); return; }
+      if (e.target.closest('[data-newmeal]')) {
+        const c = chat.card;
+        if (c && !c.saved && c.items.some((x) => x.eaten) && !confirm('저장하지 않은 카드가 있음. 버리고 새 식사를 기록할까요?')) return;
+        chat.card = null;
+        chat.messages.push({ role: 'ai', text: c && c.saved ? `이전 카드(${cardLabel(c)})는 저장된 채로 닫음. 새 식사의 사진이나 설명을 보내 주셈` : '새 식사의 사진이나 설명을 보내 주셈' });
+        saveChat();
+        draw();
+        return;
+      }
       if (e.target.closest('[data-newchat]')) {
         if (chat.card && !chat.card.saved && !confirm('저장하지 않은 카드가 있음. 대화를 지울까요?')) return;
         chat = { messages: [], card: null };
@@ -266,6 +285,12 @@ function buildCard(r, prev, { date, note, photo }) {
   return card;
 }
 
+function cardLabel(c) {
+  const names = c.items.filter((x) => x.eaten).map((x) => x.name);
+  const [, m, d] = c.date.split('-');
+  return `${Number(m)}/${Number(d)} ${c.meal} · ${names[0] || ''}${names.length > 1 ? ` 외 ${names.length - 1}개` : ''}`;
+}
+
 /** 말에서 읽은 먹은 날짜·시각·끼니를 카드에 넣음. 바뀐 게 있으면 안내 문장을 돌려줌 */
 function applyWhen(card, when) {
   if (!when) return '';
@@ -324,7 +349,7 @@ function renderLog() {
     return `<div class="mc-msg ${m.role}">${img}${m.text ? `<p class="mc-bubble${m.error ? ' err' : ''}">${esc(m.text)}</p>` : ''}</div>`;
   }).join('');
   const intro = chat.messages.length ? '' : `<p class="hint mc-intro">음식 사진을 고르고 먹은 양을 말로 덧붙이면 정리해 줌. 사진 없이 "점심에 김치찌개랑 밥 반 공기"처럼 글로만 보내도 됨. 사진은 분석에만 쓰고 저장하지 않음.</p>`;
-  const head = chat.messages.length ? '<div class="mc-top"><button type="button" class="link" data-newchat>새 대화</button></div>' : '';
+  const head = chat.messages.length ? `<div class="mc-top">${chat.card ? '<button type="button" class="link" data-newmeal>+ 새 식사</button>' : ''}<button type="button" class="link" data-newchat>새 대화</button></div>` : '';
   return head + intro + msgs + (chat.card ? renderCard(chat.card) : '');
 }
 

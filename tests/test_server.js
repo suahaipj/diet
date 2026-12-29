@@ -411,6 +411,15 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
     assert.deepStrictEqual(r2.when, { date: '', time: '', meal: '' });
     assert.deepStrictEqual(env.call('analyzeMeal', { note: '김치찌개' }).when, { date: '', time: '', meal: '' });
   });
+  t('이전 카드가 있어도 다른 때 먹은 새 식사면 newMeal=true, 고치는 말이면 false', () => {
+    const previous = [{ name: '쌀밥', grams: 210, eaten: true }];
+    const r = env.call('analyzeMeal', { note: '저녁 7시에 라면 먹었어', previous });
+    assert.strictEqual(r.newMeal, true);
+    assert.deepStrictEqual(r.items.map((x) => x.name), ['라면']);
+    assert.strictEqual(r.when.time, '19:00');
+    assert.strictEqual(env.call('analyzeMeal', { note: '밥은 반만 먹었어', previous }).newMeal, false);
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).newMeal, true, '이전 카드가 없으면 항상 새 식사');
+  });
   t('DB 조회 결과는 캐시함 (같은 음식 두 번째는 DB를 부르지 않음)', () => {
     const before = env.fetchLog.filter((x) => x.url.indexOf('data.go.kr') >= 0).length;
     env.call('analyzeMeal', { note: '김치찌개랑 밥' });

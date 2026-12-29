@@ -38,7 +38,7 @@ function fakeMeal(note, previous, nowDate) {
   }
   const when = { date: '', time: '', meal: '' };
   const hm = n.match(/(\d{1,2})시(?:\s*(\d{1,2})분|\s*반)?/);
-  if (hm) { let h = Number(hm[1]); if (h < 7) h += 12; when.time = String(h).padStart(2, '0') + ':' + (hm[2] ? hm[2].padStart(2, '0') : /반/.test(hm[0]) ? '30' : '00'); }
+  if (hm) { let h = Number(hm[1]); if (h < 7 || (/저녁|오후/.test(n) && h < 12)) h += 12; when.time = String(h).padStart(2, '0') + ':' + (hm[2] ? hm[2].padStart(2, '0') : /반/.test(hm[0]) ? '30' : '00'); }
   if (/어제/.test(n) && nowDate) { const d = new Date(nowDate + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); when.date = d.toISOString().slice(0, 10); }
   const ml = n.match(/아침|점심|저녁|간식/);
   if (ml) when.meal = ml[0];
@@ -49,7 +49,13 @@ function fakeMeal(note, previous, nowDate) {
     Object.keys(it.est).forEach((k) => { e[k] = it.est[k] === null ? null : Math.round(it.est[k] * it.grams) / 100; });
     it.est = e;
   });
-  return { items, question, when };
+  // 이전 카드가 있는데 고치는 말이 아니라 '…먹었어'면 새 식사로 봄 (가짜 판단)
+  const newMeal = !(previous && previous.length) || (/먹었|마셨/.test(n) && !/안 먹|안 마|반만|숟가락/.test(n));
+  if (newMeal && previous && previous.length && /라면/.test(n)) {
+    return { items: [{ name: '라면', searchName: '라면', grams: 500, gramsMin: 450, gramsMax: 550, eaten: true, conversion: '',
+      est: { kcal: 500, carb: 80, protein: 10, fat: 16, sugar: null, sodium: 1800, fiber: null } }], question, when, newMeal };
+  }
+  return { items, question, when, newMeal };
 }
 
 /** UrlFetchApp 가짜 처리기. opts.badJsonTimes 만큼 형식이 틀린 응답을 먼저 줌 */

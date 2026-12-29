@@ -32,7 +32,10 @@ const MEAL_SYSTEM_PROMPT = [
   '   흔한 음식은 일반적인 영양 성분표 수준으로 추정할 수 있으므로 kcal·carb·protein·fat은 숫자로 채운다. 정말 짐작할 수 없는 항목만 null. 모른다고 0을 넣지 않는다.',
   '   eaten=false인 음식도 est는 원래 양 기준으로 채운다.',
   '8. 소스·기름·음료처럼 사진에 안 보이는데 양이 크게 달라질 수 있으면 question에 한 번만 짧게 묻는다. 아니면 question은 빈 문자열.',
-  '9. 현재 확인 카드(previous)가 주어지면 사용자의 새 말을 그 목록에 적용한 "전체 목록"을 돌려준다. 새 기록을 따로 만들지 않는다.',
+  '9. 현재 확인 카드(previous)가 주어지면 먼저 사용자의 말이 그 카드를 고치는 말인지, 다른 때 먹은 새 식사인지 판단한다.',
+  '   고치는 말("밥은 반만", "우유는 안 마셨어", "아 저녁이었어"): newMeal=false, 말을 그 목록에 적용한 "전체 목록"을 돌려준다.',
+  '   새 식사("저녁엔 라면 먹었어", "3시쯤 커피 한 잔", 카드에 없는 음식을 다른 때 먹었다고 함): newMeal=true, items에는 새로 먹은 음식만 넣고 when은 그 식사의 때로 적는다.',
+  '   previous가 없으면 newMeal=true.',
   '10. 어떤 음식을 말하는지 불분명할 때만 question으로 되묻는다.',
   '11. 질병 진단이나 극단적 절식 안내는 하지 않는다.',
   '12. 사용자가 먹은 때를 말하면 when에 적는다. 말하지 않은 칸은 빈 문자열이다.',
@@ -76,13 +79,14 @@ const MEAL_SCHEMA = {
       },
     },
     question: { type: 'STRING' },
+    newMeal: { type: 'BOOLEAN' },
     when: {
       type: 'OBJECT',
       properties: { date: { type: 'STRING' }, time: { type: 'STRING' }, meal: { type: 'STRING' } },
       required: ['date', 'time', 'meal'],
     },
   },
-  required: ['items', 'question', 'when'],
+  required: ['items', 'question', 'newMeal', 'when'],
 };
 
 /**
@@ -101,7 +105,7 @@ function aiAnalyzeMeal_(input) {
 
   const out = geminiJson_(MEAL_SYSTEM_PROMPT, parts, MEAL_SCHEMA);
   if (!out || !Array.isArray(out.items)) aiFail_('ai_bad_json');
-  return { items: out.items, question: typeof out.question === 'string' ? out.question : '', when: out.when || {} };
+  return { items: out.items, question: typeof out.question === 'string' ? out.question : '', when: out.when || {}, newMeal: out.newMeal === true };
 }
 
 /**

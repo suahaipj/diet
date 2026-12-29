@@ -197,7 +197,9 @@ function analyzeMeal_(req) {
     }
     return item;
   });
-  return { ok: true, items: items, question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), dbReady: !!foodDbKey_() };
+  // 이전 카드를 함께 보냈는데 AI가 다른 때 먹은 새 식사로 보면 newMeal=true (화면이 새 카드를 만듦)
+  const newMeal = previous.length ? ai.newMeal === true : true;
+  return { ok: true, items: items, question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), newMeal: newMeal, dbReady: !!foodDbKey_() };
 }
 
 /** AI가 읽은 먹은 때. 형식이 틀린 칸은 버림 (화면은 빈 칸이면 기존 값을 그대로 씀) */
