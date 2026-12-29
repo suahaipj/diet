@@ -14,7 +14,7 @@
  */
 
 // 무료 등급에서 사진을 읽을 수 있는 가벼운 모델 (2026-12-30 요금 페이지 기준 제안값). 스크립트 속성으로 바꿀 수 있음
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite'; // 2.5-flash-lite는 새 사용자에게 막힘(2026-12 확인)
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
 // 지시서 4-2 기본 환산값
