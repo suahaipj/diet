@@ -43,6 +43,12 @@ function fakeMeal(note, previous, nowDate) {
   const ml = n.match(/아침|점심|저녁|간식/);
   if (ml) when.meal = ml[0];
   if (/시각이상/.test(n)) when.time = '25:99';
+  // 실제 AI처럼 est는 먹은 양 전체 값으로 돌려줌 (위 값은 100g당으로 적어 둔 것)
+  items.forEach((it) => {
+    const e = {};
+    Object.keys(it.est).forEach((k) => { e[k] = it.est[k] === null ? null : Math.round(it.est[k] * it.grams) / 100; });
+    it.est = e;
+  });
   return { items, question, when };
 }
 

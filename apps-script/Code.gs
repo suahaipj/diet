@@ -188,9 +188,11 @@ function analyzeMeal_(req) {
     } else {
       item.source = 'AI추정';
       item.per100 = {};
+      // AI는 먹은 양(grams) 전체의 값을 줌 → 100g당으로 바꿔 둠 (화면에서 g을 고쳐도 비례해서 맞음)
       Object.keys(EST_FIELDS).forEach((k) => {
         const v = it.est ? it.est[EST_FIELDS[k]] : null;
-        item.per100[k] = v === null || v === undefined || !isFinite(Number(v)) || Number(v) < 0 ? '' : Number(v);
+        const ok = v !== null && v !== undefined && v !== '' && isFinite(Number(v)) && Number(v) >= 0 && grams;
+        item.per100[k] = ok ? Math.round((Number(v) * 100 / grams) * 100) / 100 : '';
       });
     }
     return item;
