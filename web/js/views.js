@@ -106,7 +106,9 @@ export function renderToday(el) {
 
   el.innerHTML = `
     <header class="top">
-      <span class="chip">${esc(dateLabel(today))}</span>
+      <h1 class="title">${esc(dateLabel(today))}</h1>
+      <button type="button" class="icon-btn" data-act="records" aria-label="날짜별 기록 보기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button>
     </header>
 
     <div class="coach">
@@ -178,6 +180,7 @@ export function bindToday(el) {
       if (a === 'goal') openGoalForm();
       if (a === 'exercise') openExerciseForm({ date: localDateString() });
       if (a === 'supps') openSupplementManager();
+      if (a === 'records') document.querySelector('.tabbar [data-tab="records"]').click();
     }
     const ex = e.target.closest('[data-edit-ex]');
     if (ex) {
@@ -396,7 +399,7 @@ export function renderGoal(el) {
     goalCard = `<section class="card">
       <div class="card-head"><h3>진행 중 목표</h3><span class="tag">D-${left}</span></div>
       <p class="muted">${esc(goal['시작일'])} ~ ${esc(goal['종료일'])} · ${passed}/${total}일</p>
-      <div class="bar"><span style="width:${pct(passed, total)}%;background:var(--accent)"></span></div>
+      <div class="bar"><span style="width:${pct(passed, total)}%;background:var(--ring)"></span></div>
       <dl class="kv three">
         <div><dt>시작</dt><dd>${fmt(goal['시작체중_kg'], 1)}kg</dd></div>
         <div><dt>현재</dt><dd>${lw ? fmt(lw.weight, 1) + 'kg' : '—'}</dd></div>
