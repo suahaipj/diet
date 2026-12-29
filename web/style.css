@@ -571,20 +571,20 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .mc-stat .k { color: var(--muted); font-size: 0.72rem; }
 .mc-stat .v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* 홈: 먹은 음식 펼침 (영양소 카드와 같은 색 점·숫자 열) */
-.eaten { padding-top: 10px; padding-bottom: 6px; }
-.eaten-head, .eaten-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 48px); gap: 0 2px; align-items: center; }
-.eaten-head { font-size: 0.66rem; color: var(--muted); padding-bottom: 4px; }
-.eaten-head span { display: flex; align-items: center; justify-content: flex-end; gap: 3px; white-space: nowrap; }
-.eaten-head .dot { width: 6px; height: 6px; }
-.eaten-group + .eaten-group { margin-top: 6px; }
-.eaten-meal { display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 700; padding: 6px 0 2px; border-bottom: 1px solid var(--line); }
+/* 홈: 먹은 음식 펼침 (영양소 카드와 같은 색 점·숫자 열). 글씨는 사용자 요청으로 약 70% */
+.eaten { padding-top: 8px; padding-bottom: 4px; }
+.eaten-head, .eaten-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 38px); gap: 0 2px; align-items: center; }
+.eaten-head { font-size: 0.56rem; color: var(--muted); padding-bottom: 2px; }
+.eaten-head span { display: flex; align-items: center; justify-content: flex-end; gap: 2px; white-space: nowrap; }
+.eaten-head .dot { width: 5px; height: 5px; }
+.eaten-group + .eaten-group { margin-top: 4px; }
+.eaten-meal { display: flex; justify-content: space-between; font-size: 0.62rem; font-weight: 700; padding: 4px 0 2px; border-bottom: 1px solid var(--line); }
 .eaten-row {
-  width: 100%; min-height: 44px; padding: 6px 0; background: none; border: none; border-bottom: 1px solid var(--line);
+  width: 100%; min-height: 34px; padding: 4px 0; background: none; border: none; border-bottom: 1px solid var(--line);
   font: inherit; color: var(--text); text-align: left; cursor: pointer;
 }
 .eaten-group .eaten-row:last-child { border-bottom: none; }
 .eaten-name { display: flex; flex-direction: column; min-width: 0; }
-.eaten-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.92rem; }
-.eaten-name small { font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.eaten-v { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+.eaten-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.66rem; }
+.eaten-name small { font-size: 0.56rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eaten-v { text-align: right; font-variant-numeric: tabular-nums; font-size: 0.62rem; }
