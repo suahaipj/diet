@@ -1,7 +1,7 @@
 // 사진·글로 식단 기록 (3단계). 대화로 사진과 설명을 보내면 AI가 음식명·분량을 정리하고,
 // 영양값은 서버가 식약처 DB(없으면 AI 추정)에서 채움. 확인 카드에서 고친 뒤 '저장'을 눌러야 기록됨.
 // 대화 내용은 이 기기에만 저장함(시트 탭 없음). 사진은 어디에도 저장하지 않음.
-import { MEALS, NUTRIENTS, mealForTime, localTimeString, localDateString } from './calc.js';
+import { MEALS, NUTRIENTS, mealForTime, localTimeString, localDateString, realDateString, realDateFor } from './calc.js';
 import { esc, fmt, openSheet, toast, $ } from './ui.js';
 import * as store from './store.js';
 import { callApi, errorText } from './api.js';
@@ -157,7 +157,7 @@ export function openMealChat({ date } = {}) {
         mime: 'image/jpeg',
         note,
         previous: followUp ? card.items.map((x) => ({ name: x.name, grams: x.grams, eaten: x.eaten })) : [],
-        now: `${localDateString()} (${DOW[new Date().getDay()]}) ${localTimeString()}`,
+        now: `${realDateString()} (${DOW[new Date().getDay()]}) ${localTimeString()}`, // 실제 달력 날짜·시각
       });
       sending = false;
       if (!r.ok) {
@@ -264,7 +264,7 @@ export function openMealChat({ date } = {}) {
 function buildCard(r, prev, { date, note, photo }) {
   const time = prev ? prev.time : localTimeString();
   const card = {
-    date: prev ? prev.date : (date || localDateString()),
+    date: prev ? prev.date : realDateFor(date || localDateString(), time), // 카드 날짜는 실제 달력 날짜
     time,
     meal: prev ? prev.meal : mealForTime(time),
     notes: (prev ? prev.notes : []).concat(note ? [note] : []),

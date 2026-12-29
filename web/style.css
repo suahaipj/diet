@@ -541,3 +541,19 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 }
 .food-results button small { white-space: nowrap; }
 .hint.err { color: var(--danger); }
+
+/* 야간 근무 모드 스위치 */
+.night-row { cursor: pointer; }
+.night-row > span { display: grid; gap: 2px; }
+.night-row small { font-size: 0.78rem; }
+.switch {
+  appearance: none; -webkit-appearance: none; flex: none; width: 46px; height: 28px; min-height: 0; margin: 0; padding: 0;
+  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); position: relative; cursor: pointer; transition: background 0.2s;
+}
+.switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: transform 0.2s;
+}
+.switch:checked { background: var(--text); border-color: var(--text); }
+.switch:checked::after { transform: translateX(18px); }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

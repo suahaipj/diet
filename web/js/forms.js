@@ -2,7 +2,7 @@
 // 직접 입력은 저장 버튼을 누르면 바로 저장함 (저장 전 확인은 사진·채팅 기록에만 적용).
 import {
   MEALS, NUTRIENTS, ACTIVITY_LEVELS, mealForTime, localTimeString, localDateString,
-  addDays, computeGoal, toNum, latestInbody, EXERCISE_PRESETS, estimateBurn, weightOn,
+  addDays, computeGoal, toNum, latestInbody, EXERCISE_PRESETS, estimateBurn, weightOn, realDateFor, workDayOf,
 } from './calc.js';
 import { esc, openSheet, toast, formValues, busy, fmt, $ } from './ui.js';
 import * as store from './store.js';
@@ -30,7 +30,9 @@ function dateTimeFields(date, time) {
 
 function splitDateTime(existing, date) {
   if (existing && existing['일시']) return [existing['일시'].slice(0, 10), existing['일시'].slice(11, 16)];
-  return [date || localDateString(), localTimeString()];
+  // date는 하루(날짜 키). 야간 모드면 낮 12시 전 시각은 실제로 다음 날임
+  const tm = localTimeString();
+  return [realDateFor(date || localDateString(), tm), tm];
 }
 
 function actions(existing) {
@@ -219,7 +221,7 @@ export function openExerciseForm({ date, existing, preset } = {}) {
     const burnEl = $('[data-burn]', sheet);
     const updateBurn = () => {
       const v = formValues(form);
-      const w = weightOn(store.state.weights, v._date || localDateString());
+      const w = weightOn(store.state.weights, v._date ? workDayOf(`${v._date} ${v._time || '12:00'}`) : localDateString());
       const kcal = estimateBurn(v, w);
       burnEl.textContent = kcal !== null
         ? `소모 칼로리 약 ${kcal}kcal (추정 · 체중 ${w}kg 기준)`

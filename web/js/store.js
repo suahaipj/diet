@@ -2,7 +2,7 @@
 // 기록 저장은 화면에 먼저 반영하고, 시트에는 보낼 목록(outbox)에 넣어 뒤에서 차례로 보냄 (2026-12-30 사용자 요청).
 // 보낼 목록과 마지막 화면 상태는 이 기기의 localStorage에 둠. 목표·프로필은 서버 확인이 필요해 바로 보냄.
 import { callApi } from './api.js';
-import { localDateString, addDays, groupProducts } from './calc.js';
+import { localDateString, addDays, groupProducts, workDayOf, isNightMode } from './calc.js';
 
 export const state = {
   today: localDateString(),
@@ -43,7 +43,8 @@ const byTime = (a, b) => (a['일시'] < b['일시'] ? -1 : a['일시'] > b['일�
 export async function load(from, to) {
   state.today = localDateString();
   const pendingAtStart = outbox.slice();
-  const r = await callApi('load', { from, to, today: state.today });
+  // 야간 모드: 마지막 날의 다음 날 오전 기록까지 그날에 속하므로 하루 더 받음
+  const r = await callApi('load', { from, to: isNightMode() ? addDays(to, 1) : to, today: state.today });
   if (!r.ok) return r;
   lastRange = [from, to];
   state.profile = r.profile || {};
@@ -61,7 +62,9 @@ export async function load(from, to) {
     state.loaded.add(d);
   }
   const put = (list, key) => (list || []).forEach((row) => {
-    if (row['일시']) day(row['일시'].slice(0, 10))[key].push(row);
+    if (!row['일시']) return;
+    const d = workDayOf(row['일시']);
+    if (d >= from && d <= to) day(d)[key].push(row); // 범위 밖(야간 모드의 앞뒤 반나절)은 그 날을 불러올 때 받음
   });
   put(r.meals, 'meals');
   put(r.exercises, 'exercises');
@@ -119,7 +122,7 @@ function applyLocal(action, p) {
   if (action === 'saveRecords') {
     p.records.forEach((rec) => {
       removeLocal(p.tab, rec['기록ID']);
-      const list = day(rec['일시'].slice(0, 10))[TAB_KEY[p.tab]];
+      const list = day(workDayOf(rec['일시']))[TAB_KEY[p.tab]];
       list.push(rec);
       list.sort(byTime);
     });
@@ -245,7 +248,7 @@ export function saveSnapshot() {
   const snap = {
     savedAt: Date.now(), profile: state.profile, goals: state.goals, summaries: state.summaries,
     productRows: state.productRows, weights: state.weights, body: state.body, period: state.period,
-    frequentFoods: state.frequentFoods, days,
+    frequentFoods: state.frequentFoods, night: isNightMode(), days,
   };
   try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap)); } catch (e) { /* 공간 부족이면 생략 */ }
 }
@@ -253,7 +256,8 @@ export function saveSnapshot() {
 /** 저장해 둔 화면 상태를 바로 띄움. 있으면 true. 이후 load()가 시트 내용으로 바꿈 */
 export function restoreSnapshot() {
   const snap = readJson(SNAPSHOT_KEY, null);
-  if (!snap || !snap.days) return false;
+  // 날짜를 묶은 기준(야간 모드)이 지금과 다르면 쓰지 않음
+  if (!snap || !snap.days || !!snap.night !== isNightMode()) return false;
   state.today = localDateString();
   state.profile = snap.profile || {};
   state.goals = snap.goals || [];
@@ -269,6 +273,11 @@ export function restoreSnapshot() {
   state.ready = true;
   emit();
   return true;
+}
+
+/** 저장해 둔 화면 상태만 지움 (날짜 묶는 기준이 바뀔 때) */
+export function dropSnapshot() {
+  try { localStorage.removeItem(SNAPSHOT_KEY); } catch (e) { /* 무시 */ }
 }
 
 export function clearLocalData() {

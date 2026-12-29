@@ -1,5 +1,7 @@
 // 화면 공통 도우미: 글자 이스케이프, 토스트, 바텀시트, 날짜 표시.
 
+import { isNightMode } from './calc.js';
+
 /** 사용자 입력을 HTML에 넣기 전에 반드시 거침 */
 export function esc(v) {
   return String(v === null || v === undefined ? '' : v)
@@ -20,9 +22,14 @@ export function fmt(n, digits = 0) {
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
-/** '2026-12-30' → '12월 30일 (수)' */
+/** '2026-12-30' → '12월 30일 (수)'. 야간 모드면 '12월 30~31일 (수~목)' */
 export function dateLabel(d) {
   const dt = new Date(d + 'T00:00:00');
+  if (isNightMode()) {
+    const nx = new Date(dt.getTime() + 86400000);
+    const end = nx.getMonth() === dt.getMonth() ? `${nx.getDate()}일` : `${nx.getMonth() + 1}월 ${nx.getDate()}일`;
+    return `${dt.getMonth() + 1}월 ${dt.getDate()}~${end} (${WEEK[dt.getDay()]}~${WEEK[nx.getDay()]})`;
+  }
   return `${dt.getMonth() + 1}월 ${dt.getDate()}일 (${WEEK[dt.getDay()]})`;
 }
 

@@ -40,9 +40,41 @@ export function addDays(date, n) {
   return new Date(toUtc(date) + n * 86400000).toISOString().slice(0, 10);
 }
 
-export function localDateString(d = new Date()) {
+// ---------------------------------------------------------------- 야간 근무 모드
+// 켜면 하루를 낮 12시~다음 날 낮 12시로 봄(21일 12:00 ~ 22일 11:59 = '21~22일', 날짜 키는 21일).
+// 시트의 일시는 실제 시각 그대로 두고, 화면에서 묶는 기준만 바뀜. 설정은 이 기기에만 저장함.
+const NIGHT_KEY = 'diet-app-night';
+export const NIGHT_DAY_START = 12; // 사용자 결정(2026-12-30): 정확히 12시간 시차
+let night = false;
+try { night = typeof localStorage !== 'undefined' && localStorage.getItem(NIGHT_KEY) === '1'; } catch (e) { night = false; }
+
+export function isNightMode() { return night; }
+export function setNightMode(on) {
+  night = !!on;
+  try { if (night) localStorage.setItem(NIGHT_KEY, '1'); else localStorage.removeItem(NIGHT_KEY); } catch (e) { /* 무시 */ }
+}
+
+/** 달력 날짜 (야간 모드와 상관없음) */
+export function realDateString(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 오늘(하루 기준 날짜). 야간 모드면 낮 12시 전은 전날 */
+export function localDateString(d = new Date()) {
+  return night ? realDateString(new Date(d.getTime() - NIGHT_DAY_START * 3600000)) : realDateString(d);
+}
+
+/** 기록의 일시('YYYY-MM-DD HH:MM')가 속한 하루 */
+export function workDayOf(dt) {
+  const date = String(dt).slice(0, 10);
+  if (!night) return date;
+  return Number(String(dt).slice(11, 13)) < NIGHT_DAY_START ? addDays(date, -1) : date;
+}
+
+/** 하루(날짜 키)와 시각으로 실제 달력 날짜를 구함. 야간 모드면 낮 12시 전은 다음 날 */
+export function realDateFor(day, hhmm) {
+  return night && Number(String(hhmm).slice(0, 2)) < NIGHT_DAY_START ? addDays(day, 1) : day;
 }
 
 export function localTimeString(d = new Date()) {
@@ -50,10 +82,11 @@ export function localTimeString(d = new Date()) {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** 시간대에 맞는 끼니. 아침 ~10:30, 점심 ~15:00, 저녁 ~21:00, 그 외 간식 */
+/** 시간대에 맞는 끼니. 아침 ~10:30, 점심 ~15:00, 저녁 ~21:00, 그 외 간식.
+ *  야간 모드는 12시간 밀림: 아침 16:00~22:30, 점심 ~03:00, 저녁 05:00~09:00 */
 export function mealForTime(hhmm) {
   const [h, m] = hhmm.split(':').map(Number);
-  const t = h * 60 + m;
+  const t = ((h * 60 + m) + (night ? 12 * 60 : 0)) % (24 * 60);
   if (t >= 4 * 60 && t < 10 * 60 + 30) return '아침';
   if (t >= 10 * 60 + 30 && t < 15 * 60) return '점심';
   if (t >= 17 * 60 && t < 21 * 60) return '저녁';

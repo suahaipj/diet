@@ -2,7 +2,7 @@
 import {
   NUTRIENTS, MEALS, sumNutrients, totalMinutes, ingredientTotals, toNum,
   daysBetween, addDays, localDateString, localTimeString, estimateBurn, weightOn,
-  periodPlan, periodDay, periodLine,
+  periodPlan, periodDay, periodLine, workDayOf, isNightMode, setNightMode,
 } from './calc.js';
 import { esc, fmt, dateLabel, shortDate, toast, busy } from './ui.js';
 import * as store from './store.js';
@@ -56,7 +56,7 @@ function burnTotal(exercises, date) {
 }
 
 function burnText(e) {
-  const k = estimateBurn(e, weightOn(store.state.weights, e['일시'].slice(0, 10)));
+  const k = estimateBurn(e, weightOn(store.state.weights, workDayOf(e['일시'])));
   return k !== null ? ` · 약 ${k}kcal` : '';
 }
 
@@ -365,6 +365,7 @@ function renderMonth(el) {
       ${loaded ? '' : '<p class="empty">불러오는 중…</p>'}
       <details class="cal-help"><summary>표시 설명</summary>
         <p class="muted small cal-legend"><span class="mini-ring"></span> 목표 대비 먹은 칼로리 · <b class="wt-check">✓</b> 체중 · <b class="wt-check ib">✓</b> 인바디 · ${SHOE} 운동${plan ? ` · <span class="lg per-a"></span> 생리 · <span class="lg per-p"></span> 예정${plan.settings.showOvulation ? ' · <i class="mk ov"></i> 배란 예정' : ''}` : ''}</p>
+        ${isNightMode() ? '<p class="muted small">야간 근무 모드: 각 칸은 그날 낮 12시부터 다음 날 낮 12시까지임</p>' : ''}
       </details>
       ${st.period && st.period.error ? `<p class="hint">생리 트래커 시트를 읽지 못함 (${esc(st.period.error)}). 스크립트 속성 PERIOD_SHEET_ID 확인</p>` : ''}
       ${plan && plan.stats.avgCycle ? `<p class="muted small">평균 주기 ${fmt(plan.stats.avgCycle, 1)}일 (최근 ${plan.stats.count}주기, ±${fmt(plan.stats.stdev, 1)}일) · 생리 트래커 기준</p>` : ''}
@@ -854,11 +855,21 @@ export function renderGoal(el) {
       <ul class="list compact">
         <li><button type="button" class="list-btn" data-act="supps"><span>영양제 관리</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="settings"><span>연결 설정</span><span aria-hidden="true">›</span></button></li>
+        <li><label class="list-row night-row"><span>야간 근무 모드<small class="muted">하루를 낮 12시에 나누고 끼니 시간을 12시간 밂. 이 기기에만 적용</small></span>
+          <input type="checkbox" class="switch" data-night ${isNightMode() ? 'checked' : ''}></label></li>
       </ul>
     </section>`;
 }
 
 export function bindGoal(el, { openSettings }) {
+  el.addEventListener('change', (e) => {
+    const nb = e.target.closest('[data-night]');
+    if (!nb) return;
+    setNightMode(nb.checked);
+    store.dropSnapshot();
+    toast(nb.checked ? '야간 근무 모드 켬' : '야간 근무 모드 끔');
+    setTimeout(() => location.reload(), 600); // 날짜 묶음을 새 기준으로 다시 불러옴
+  });
   el.addEventListener('click', (e) => {
     const cw = e.target.closest('[data-chart]');
     if (cw) {

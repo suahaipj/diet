@@ -152,5 +152,31 @@ t('생리 기록 1개면 기본 주기 사용, 기록 없으면 표시 없음', 
   assert.strictEqual(C.periodPlan(null, '2026-12-10'), null);
 });
 
+t('야간 모드: 하루는 낮 12시 경계, 끼니는 12시간 밀림, 끄면 원래대로', () => {
+  C.setNightMode(true);
+  assert.strictEqual(C.isNightMode(), true);
+  assert.strictEqual(C.workDayOf('2026-12-21 23:00'), '2026-12-21');
+  assert.strictEqual(C.workDayOf('2026-12-22 02:00'), '2026-12-21');
+  assert.strictEqual(C.workDayOf('2026-12-22 11:59'), '2026-12-21');
+  assert.strictEqual(C.workDayOf('2026-12-22 12:00'), '2026-12-22');
+  assert.strictEqual(C.workDayOf('2027-01-01 03:00'), '2026-12-31', '해 넘김');
+  assert.strictEqual(C.realDateFor('2026-12-21', '02:00'), '2026-12-22');
+  assert.strictEqual(C.realDateFor('2026-12-21', '19:00'), '2026-12-21');
+  assert.strictEqual(C.localDateString(new Date(2026, 11, 22, 3, 0)), '2026-12-21');
+  assert.strictEqual(C.localDateString(new Date(2026, 11, 22, 13, 0)), '2026-12-22');
+  assert.strictEqual(C.realDateString(new Date(2026, 11, 22, 3, 0)), '2026-12-22');
+  assert.strictEqual(C.mealForTime('18:30'), '아침');
+  assert.strictEqual(C.mealForTime('22:30'), '점심');
+  assert.strictEqual(C.mealForTime('02:59'), '점심');
+  assert.strictEqual(C.mealForTime('03:30'), '간식');
+  assert.strictEqual(C.mealForTime('07:00'), '저녁');
+  assert.strictEqual(C.mealForTime('10:00'), '간식');
+  C.setNightMode(false);
+  assert.strictEqual(C.workDayOf('2026-12-22 02:00'), '2026-12-22');
+  assert.strictEqual(C.realDateFor('2026-12-21', '02:00'), '2026-12-21');
+  assert.strictEqual(C.mealForTime('07:00'), '아침');
+  assert.strictEqual(C.localDateString(new Date(2026, 11, 22, 3, 0)), '2026-12-22');
+});
+
 console.log(`\n${pass}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);
