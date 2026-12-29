@@ -431,7 +431,7 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .cal-ring { width: 28px; height: 28px; }
 .cal-ring circle, .cal-ring path { stroke-width: 9; }
 .cal-ring.blank { display: grid; place-items: center; font-size: 0.6rem; color: var(--muted); }
-.cal-marks { display: flex; gap: 3px; height: 6px; }
+.cal-marks { display: flex; align-items: center; gap: 3px; height: 14px; }
 .mk { display: inline-block; width: 6px; height: 6px; border-radius: 50%; vertical-align: middle; }
 .mk.ex { background: var(--text); }
 .mk.wt { background: var(--muted); }
@@ -461,3 +461,6 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .cal-help summary::-webkit-details-marker { display: none; }
 .cal-help summary::before { content: 'ⓘ '; }
 .cal-help .cal-legend { margin: 6px 0 0; }
+
+.ic-ex { width: 15px; height: 15px; fill: var(--text); vertical-align: -3px; }
+.cal-marks > span { display: inline-flex; }
