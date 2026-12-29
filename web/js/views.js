@@ -341,7 +341,7 @@ function renderMonth(el) {
     ].join('');
     const perCls = pd ? ` per-${pd.kind}${pd.kind !== 'ovulation' && pd.start === d ? ' per-first' : ''}${pd.kind !== 'ovulation' && pd.end === d ? ' per-last' : ''}` : '';
     const perText = pd ? { actual: ' 생리', predicted: ' 생리 예정', ovulation: ' 배란 예정' }[pd.kind] : '';
-    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}${d === recordsSel ? ' sel' : ''}${perCls}" data-cal="${d}" ${future ? 'disabled' : ''} aria-pressed="${d === recordsSel}"
+    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}${d === recordsSel ? ' sel' : ''}${perCls}" data-cal="${d}" aria-pressed="${d === recordsSel}"
       aria-label="${esc(dateLabel(d))}${perText}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}${inbodyDays.has(d) ? ' 인바디 측정' : (weightDays.has(d) ? ' 체중 기록' : '')}">
       <span class="cal-num">${Number(d.slice(8))}</span>
       <span class="cal-ring-wrap">
@@ -422,7 +422,7 @@ function daySummary(date, plan, weightDays, inbodyDays) {
         <h3>${esc(dateLabel(date))}</h3>
         <button type="button" class="link" data-detail="${esc(date)}">자세히 보기 ›</button>
       </div>
-      ${parts.length ? parts.join('') : `<p class="empty">${loaded ? '기록 없음' : '불러오는 중…'}</p>`}
+      ${parts.length ? parts.join('') : `<p class="empty">${loaded || date > localDateString() ? '기록 없음' : '불러오는 중…'}</p>`}
     </section>`;
 }
 
@@ -445,7 +445,7 @@ export function renderRecords(el) {
     <header class="date-nav">
       <button type="button" class="icon-btn" data-day="-1" aria-label="전날">‹</button>
       <input type="date" value="${esc(date)}" data-pick aria-label="날짜 선택">
-      <button type="button" class="icon-btn" data-day="1" aria-label="다음날" ${isToday ? 'disabled' : ''}>›</button>
+      <button type="button" class="icon-btn" data-day="1" aria-label="다음날">›</button>
     </header>
     <h2 class="page-title">${esc(dateLabel(date))}</h2>
     ${!loaded ? '<p class="empty">불러오는 중…</p>' : `
@@ -490,7 +490,6 @@ export function renderRecords(el) {
 
 export function bindRecords(el, rerender) {
   const go = async (date) => {
-    if (date > localDateString()) return;
     recordsDate = date;
     rerender();
     if (!store.state.loaded.has(date)) {
