@@ -366,8 +366,13 @@ function weightChart(weights, goal, body = []) {
   if (from >= to) from = addDays(to, -1);
 
   const inbodyDates = new Set(body.filter((r) => INBODY_MARK_KEYS.some((k) => toNum(r[k]) !== null)).map((r) => r['날짜']));
-  const pts = all.filter((w) => w.date >= from && w.date <= to);
+  const raw = all.filter((w) => w.date >= from && w.date <= to);
+  // 기록이 많으면 며칠씩 묶어 평균으로 그림 (점 70개 이하가 되게 3일·7일·14일·30일 중 고름)
+  const bucketDays = raw.length <= CHART_MAX_POINTS ? 1
+    : ([3, 7, 14, 30].find((k) => Math.ceil(daysBetween(from, to) / k) <= CHART_MAX_POINTS) || 30);
+  const pts = bucketDays === 1 ? raw.map((p) => ({ ...p, n: 1 })) : bucketize(raw, from, bucketDays);
   const ys = pts.map((p) => p.weight);
+  if (bucketDays > 1) raw.filter((p) => inbodyDates.has(p.date)).forEach((p) => ys.push(p.weight));
 
   // 계획선: 목표 기간 중 화면 범위에 들어오는 부분만
   let plan = null;
@@ -392,8 +397,10 @@ function weightChart(weights, goal, body = []) {
   const y = (v) => pad.t + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - pad.t - pad.b);
   const label = (d) => (span > 200 ? `${d.slice(2, 4)}.${d.slice(5, 7)}` : shortDate(d));
   const line = pts.map((p) => `${x(p.date).toFixed(1)},${y(p.weight).toFixed(1)}`).join(' ');
-  const r = pts.length > 120 ? 1.6 : 3;
-  const hasInbody = pts.some((p) => inbodyDates.has(p.date));
+  const r = pts.length > 30 ? 2 : 3; // 점이 많으면 작게
+  const ibPts = raw.filter((p) => inbodyDates.has(p.date));
+  const hasInbody = ibPts.length > 0;
+  const avgText = { 3: '3일 평균', 7: '주 평균', 14: '2주 평균', 30: '월 평균' }[bucketDays];
   return `<div class="chart-wrap" data-chart>
   <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록. 점을 누르면 자세히 보임">
     <text x="4" y="${y(yMax) + 4}" class="axis">${yMax}</text>
@@ -403,13 +410,15 @@ function weightChart(weights, goal, body = []) {
     <text x="${W - pad.r}" y="${H - 6}" class="axis" text-anchor="end">${esc(label(to))}</text>
     ${plan ? `<line x1="${x(plan.a)}" y1="${y(plan.wa)}" x2="${x(plan.b)}" y2="${y(plan.wb)}" class="plan"/>` : ''}
     ${pts.length > 1 ? `<polyline points="${line}" class="line"/>` : ''}
-    ${pts.map((p) => inbodyDates.has(p.date)
-      ? `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="4.5" class="pt-inbody" data-date="${esc(p.date)}"></circle>`
+    ${pts.filter((p) => !(p.n === 1 && !p.to && inbodyDates.has(p.date))).map((p) => p.to
+      ? `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="${r}" class="pt" data-date="${esc(p.date)}"
+          data-from="${esc(p.from)}" data-to="${esc(p.to)}" data-avg="${p.weight}" data-n="${p.n}" data-min="${p.min}" data-max="${p.max}"></circle>`
       : `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="${r}" class="pt" data-date="${esc(p.date)}"></circle>`).join('')}
+    ${ibPts.map((p) => `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="4.5" class="pt-inbody" data-date="${esc(p.date)}"></circle>`).join('')}
   </svg>
   <div class="chart-tip" hidden></div>
   </div>
-  <p class="muted small">${[plan ? '점선: 목표 계획선' : '', hasInbody ? '○ 인바디 측정' : ''].filter(Boolean).join(' · ')}</p>`;
+  <p class="muted small">${[avgText ? `● ${avgText} (기록 ${raw.length}개)` : '', plan ? '점선: 목표 계획선' : '', hasInbody ? '○ 인바디 측정' : ''].filter(Boolean).join(' · ')}</p>`;
 }
 
 /** 그래프를 누른 위치에서 가장 가까운 점의 날짜·체중·인바디 값을 말풍선으로 보여 줌 */
@@ -424,17 +433,29 @@ function showChartTip(wrap, clientX) {
     const d = Math.abs(r.left + r.width / 2 - clientX);
     if (d < bestD) { bestD = d; best = c; }
   });
+  const tip = wrap.querySelector('.chart-tip');
+  if (best.dataset.from) {
+    const ds = best.dataset;
+    tip.innerHTML = `<div class="tip-date">${esc(shortDate(ds.from))} ~ ${esc(shortDate(ds.to))} 평균</div>
+      <div class="tip-main">${fmt(Number(ds.avg), 1)} kg</div>
+      <div class="muted small">기록 ${esc(ds.n)}개${Number(ds.n) > 1 ? ` · ${fmt(Number(ds.min), 1)} ~ ${fmt(Number(ds.max), 1)} kg` : ''}</div>`;
+    placeTip(wrap, tip, best, dots);
+    return;
+  }
   const date = best.dataset.date;
   const st = store.state;
   const w = st.weights.find((x) => x.date === date);
   const b = st.body.find((x) => x['날짜'] === date) || {};
   const extra = INBODY_KEYS.filter((k) => toNum(b[k.key]) !== null)
     .map((k) => `<div><span>${k.name}</span><b>${fmt(toNum(b[k.key]), k.digits)}${k.unit ? ' ' + k.unit : ''}</b></div>`).join('');
-  const tip = wrap.querySelector('.chart-tip');
   tip.innerHTML = `<div class="tip-date">${esc(dateLabel(date))}${extra ? ' <span class="tag">인바디</span>' : ''}</div>
     <div class="tip-main">${w ? fmt(w.weight, 1) : '—'} kg</div>
     ${extra ? `<div class="tip-grid">${extra}</div>` : ''}
     ${b['메모'] ? `<div class="muted small">${esc(b['메모'])}</div>` : ''}`;
+  placeTip(wrap, tip, best, dots);
+}
+
+function placeTip(wrap, tip, best, dots) {
   dots.forEach((c) => c.classList.toggle('sel', c === best));
   tip.hidden = false;
   const wr = wrap.getBoundingClientRect();
@@ -444,6 +465,27 @@ function showChartTip(wrap, clientX) {
   tip.style.left = `${Math.max(0, Math.min(wr.width - tw, cx - tw / 2))}px`;
   const top = br.top - wr.top - tip.offsetHeight - 10;
   tip.style.top = `${top < 0 ? br.bottom - wr.top + 10 : top}px`;
+}
+
+const CHART_MAX_POINTS = 70;
+
+/** from부터 k일씩 묶어 평균 체중을 냄. 점은 그 구간 기록들의 가운데 날짜에 둠 */
+function bucketize(points, from, k) {
+  const groups = new Map();
+  points.forEach((p) => {
+    const i = Math.floor(daysBetween(from, p.date) / k);
+    if (!groups.has(i)) groups.set(i, []);
+    groups.get(i).push(p);
+  });
+  return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([i, g]) => {
+    const ws = g.map((p) => p.weight);
+    const avg = Math.round((ws.reduce((a, b) => a + b, 0) / ws.length) * 10) / 10;
+    return {
+      date: g[Math.floor(g.length / 2)].date, weight: avg, n: g.length,
+      from: addDays(from, i * k), to: addDays(from, i * k + k - 1),
+      min: Math.min(...ws), max: Math.max(...ws),
+    };
+  });
 }
 
 function chartRangeSeg() {
