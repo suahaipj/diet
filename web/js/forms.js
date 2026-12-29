@@ -55,7 +55,9 @@ export function openMealForm({ date, existing } = {}) {
   const e = existing || {};
   const meal = e['끼니'] || mealForTime(tm);
   const freq = existing ? [] : store.state.frequentFoods.slice(0, 20);
+  // 저장·삭제를 맨 위에 둠: 아래로 내리지 않아도 저장 (사용자 요청)
   const body = `<form class="form" novalidate>
+    ${actions(existing)}
     ${existing ? '' : `<div class="food-search">
       <div class="inline-form">
         <input type="search" data-fq placeholder="음식 검색 (식약처 DB)" maxlength="50" enterkeyhint="search" aria-label="음식 검색">
@@ -81,12 +83,22 @@ export function openMealForm({ date, existing } = {}) {
       ${NUTRIENTS.map((n) => numField(n.key, `${n.name} (${n.unit})`, e[n.key])).join('')}
     </div>
     <label class="field">메모<input name="사용자설명" maxlength="200" value="${val(e['사용자설명'])}"></label>
-    ${actions(existing)}
+    
   </form>`;
   openSheet(existing ? '식단 수정' : '식단 추가', body, (sheet, close) => {
     const form = $('form', sheet);
     // 검색·자주 먹은 음식에서 고른 값: 100g당 값이 있으면 분량을 바꿀 때 영양값을 비례 계산함
     let picked = null; // { per100|null, baseGrams, source }
+    // 고치는 기록도 분량이 있으면 그 값으로 100g당을 구해 둠: 분량을 바꾸면 영양값이 비례해서 바뀜
+    const g0 = Number(e['분량_g']);
+    if (existing && g0 > 0) {
+      const per100 = {};
+      NUTRIENTS.forEach((n) => {
+        const v = e[n.key];
+        per100[n.key] = v === '' || v === null || v === undefined || !isFinite(Number(v)) ? '' : (Number(v) * 100) / g0;
+      });
+      picked = { per100, baseGrams: g0, source: e['값출처'] || '직접입력' };
+    }
     let edited = false;
     const gramsEl = form.elements['분량_g'];
     const fillNutrients = () => {
@@ -160,6 +172,7 @@ export function openMealForm({ date, existing } = {}) {
       }
     });
     gramsEl.addEventListener('input', () => { fillNutrients(); markPortion(); });
+    markPortion(); // 고치는 기록이면 인분 버튼을 바로 보여 줌
     NUTRIENTS.forEach((n) => form.elements[n.key].addEventListener('input', () => { edited = true; }));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();

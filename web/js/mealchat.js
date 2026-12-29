@@ -121,17 +121,23 @@ export function openMealChat({ date } = {}) {
     const photoBox = $('.mc-photo', sheet);
     const ta = form.elements.note;
 
-    const draw = () => {
+    // mode: 'bottom' 맨 아래로, 'card' 새 카드의 맨 위(저장 버튼)가 보이게, 'keep' 보던 자리 유지(카드 고칠 때)
+    const draw = (mode = 'bottom') => {
+      const top = sheet.scrollTop;
       log.innerHTML = renderLog() + (sending ? '<div class="mc-msg ai"><p class="mc-bubble muted">분석 중…</p></div>' : '');
-      log.scrollTop = log.scrollHeight;
-      requestAnimationFrame(() => { sheet.scrollTop = sheet.scrollHeight; });
+      if (mode === 'keep') { sheet.scrollTop = top; return; }
+      requestAnimationFrame(() => {
+        const c = mode === 'card' && $('.mc-card', log);
+        if (c) sheet.scrollTop += c.getBoundingClientRect().top - $('.sheet-head', sheet).getBoundingClientRect().bottom - 8;
+        else sheet.scrollTop = sheet.scrollHeight;
+      });
     };
     const drawPhoto = () => {
       photoBox.hidden = !pendingPhoto;
       photoBox.innerHTML = pendingPhoto ? `<img src="${pendingPhoto.preview}" alt="보낼 사진">
         <button type="button" class="link" data-unphoto>사진 빼기</button>` : '';
     };
-    draw();
+    draw(chat.card && !chat.card.saved ? 'card' : 'bottom');
 
     fileInput.addEventListener('change', async () => {
       const f = fileInput.files && fileInput.files[0];
@@ -202,7 +208,7 @@ export function openMealChat({ date } = {}) {
         chat.messages.push({ role: 'ai', text: ai.join('\n') });
       }
       saveChat();
-      draw();
+      draw(r.ok ? 'card' : 'bottom');
     });
 
     sheet.addEventListener('click', async (e) => {
@@ -239,7 +245,7 @@ export function openMealChat({ date } = {}) {
         it.grams = r1(it.baseGrams * Number(pb.dataset.portion));
         it.edited = true;
         card.dirty = true;
-        saveChat(); draw(); return;
+        saveChat(); draw('keep'); return;
       }
       const rm = e.target.closest('[data-remove]');
       if (rm) {
@@ -247,7 +253,7 @@ export function openMealChat({ date } = {}) {
         it.eaten = false;
         it.edited = true;
         card.dirty = true;
-        saveChat(); draw(); return;
+        saveChat(); draw('keep'); return;
       }
       if (e.target.closest('[data-save]')) {
         const btn = e.target.closest('[data-save]');
@@ -258,7 +264,7 @@ export function openMealChat({ date } = {}) {
           toast(res.count ? `식단 ${res.count}개 ${res.updated ? '고침' : '저장함'}` : '저장할 음식이 없음');
           chat.messages.push({ role: 'ai', text: res.count ? `${res.count}개 기록함. 고칠 게 있으면 '이 카드 고치기'를 누르고 말해 주셈. 그냥 보내면 새 식사로 기록함` : '먹은 음식이 없어 저장하지 않음' });
         } else toast(errorText(res), 'error');
-        saveChat(); draw();
+        saveChat(); draw('keep');
       }
     });
     sheet.addEventListener('change', (e) => {
@@ -269,11 +275,11 @@ export function openMealChat({ date } = {}) {
         const it = card.items[Number(g.dataset.grams)];
         const v = Number(g.value);
         if (v > 0) { it.grams = r1(v); it.edited = true; card.dirty = true; }
-        saveChat(); draw(); return;
+        saveChat(); draw('keep'); return;
       }
-      if (e.target.name === 'mc-meal') { card.meal = e.target.value; card.dirty = true; saveChat(); draw(); return; }
-      if (e.target.name === 'mc-date' && e.target.value) { card.date = e.target.value; card.dirty = true; saveChat(); draw(); return; }
-      if (e.target.name === 'mc-time' && e.target.value) { card.time = e.target.value; card.dirty = true; saveChat(); draw(); }
+      if (e.target.name === 'mc-meal') { card.meal = e.target.value; card.dirty = true; saveChat(); draw('keep'); return; }
+      if (e.target.name === 'mc-date' && e.target.value) { card.date = e.target.value; card.dirty = true; saveChat(); draw('keep'); return; }
+      if (e.target.name === 'mc-time' && e.target.value) { card.time = e.target.value; card.dirty = true; saveChat(); draw('keep'); }
     });
   });
 }
@@ -389,6 +395,12 @@ function renderCard(card) {
   const skipped = card.items.filter((x) => !x.eaten);
   return `
     <section class="card mc-card" aria-label="확인 카드">
+      <div class="mc-foot">
+        <span>합계 <strong>${fmt(k.sum)}</strong> kcal${k.missing ? ` <small class="muted">(값 없음 ${k.missing}개)</small>` : ''}</span>
+        ${card.saved && !card.dirty && !card.reopen ? '<button type="button" class="link" data-reopen>이 카드 고치기</button>' : ''}
+        <button type="button" class="btn primary small" data-save ${card.saved && !card.dirty ? 'disabled' : ''}>${card.saved ? (card.dirty ? '고친 내용 저장' : '저장됨') : '저장'}</button>
+      </div>
+      <div class="mc-totals" aria-label="합계 탄단지당">${macroTotals(card)}</div>
       <div class="seg" role="radiogroup" aria-label="끼니">
         ${MEALS.map((m) => `<label><input type="radio" name="mc-meal" value="${m}" ${m === card.meal ? 'checked' : ''}><span>${m}</span></label>`).join('')}
       </div>
@@ -415,12 +427,6 @@ function renderCard(card) {
         </li>`;
       }).join('')}</ul>
       ${skipped.length ? `<p class="hint">뺀 음식: ${esc(skipped.map((x) => x.name).join(', '))}</p>` : ''}
-      <div class="mc-totals" aria-label="합계 탄단지당">${macroTotals(card)}</div>
-      <div class="mc-foot">
-        <span>합계 <strong>${fmt(k.sum)}</strong> kcal${k.missing ? ` <small class="muted">(값 없음 ${k.missing}개)</small>` : ''}</span>
-        ${card.saved && !card.dirty && !card.reopen ? '<button type="button" class="link" data-reopen>이 카드 고치기</button>' : ''}
-        <button type="button" class="btn primary small" data-save ${card.saved && !card.dirty ? 'disabled' : ''}>${card.saved ? (card.dirty ? '고친 내용 저장' : '저장됨') : '저장'}</button>
-      </div>
       <p class="hint">'추정'은 AI가 어림한 값이라 실제와 다를 수 있음. 모르는 값은 빈칸으로 저장함</p>
     </section>`;
 }
