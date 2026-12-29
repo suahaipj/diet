@@ -389,8 +389,7 @@ function weightChart(weights, goal, body = []) {
     }
   }
   if (!ys.length) return '<p class="empty">이 기간에 체중 기록 없음</p>';
-  const yMin = Math.floor(Math.min(...ys) - 0.5);
-  const yMax = Math.ceil(Math.max(...ys) + 0.5);
+  const { lo: yMin, hi: yMax, ticks } = niceAxis(Math.min(...ys), Math.max(...ys));
   const span = Math.max(1, daysBetween(from, to));
   const x = (d) => pad.l + (daysBetween(from, d) / span) * (W - pad.l - pad.r);
   const y = (v) => pad.t + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - pad.t - pad.b);
@@ -403,8 +402,8 @@ function weightChart(weights, goal, body = []) {
   const avgText = { 3: '3일 평균', 7: '주 평균', 14: '2주 평균', 30: '월 평균' }[bucketDays];
   return `<div class="chart-wrap" data-chart>
   <svg class="chart${dense ? ' dense' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록. 점을 누르면 자세히 보임">
-    <text x="4" y="${y(yMax) + 4}" class="axis">${yMax}</text>
-    <text x="4" y="${y(yMin) + 4}" class="axis">${yMin}</text>
+    ${ticks.map((t) => `<line x1="${pad.l}" y1="${y(t).toFixed(1)}" x2="${W - pad.r}" y2="${y(t).toFixed(1)}" class="grid"/>
+    <text x="${pad.l - 6}" y="${(y(t) + 3.5).toFixed(1)}" class="axis" text-anchor="end">${fmt(t, t % 1 ? 1 : 0)}</text>`).join('')}
     <line x1="${pad.l}" y1="${H - pad.b}" x2="${W - pad.r}" y2="${H - pad.b}" class="base"/>
     <text x="${pad.l}" y="${H - 6}" class="axis">${esc(label(from))}</text>
     <text x="${W - pad.r}" y="${H - 6}" class="axis" text-anchor="end">${esc(label(to))}</text>
@@ -468,6 +467,26 @@ function placeTip(wrap, tip, best, dots) {
 }
 
 const CHART_MAX_POINTS = 70;
+
+/**
+ * 세로축: 보이는 값의 최저~최고에 위아래 여백을 두고, 0.5·1·2·5kg 중 눈금이 3~5개 되는 간격을 고름.
+ * 변화가 작아도 최소 2kg 폭은 보여 줘서 작은 흔들림이 과장되지 않게 함 (제안값)
+ */
+function niceAxis(min, max) {
+  const MIN_SPAN = 2;
+  let lo = min;
+  let hi = max;
+  if (hi - lo < MIN_SPAN) { const mid = (lo + hi) / 2; lo = mid - MIN_SPAN / 2; hi = mid + MIN_SPAN / 2; }
+  const padY = (hi - lo) * 0.12;
+  lo -= padY;
+  hi += padY;
+  const step = [0.5, 1, 2, 5, 10].find((st) => (hi - lo) / st <= 4) || 10;
+  lo = Math.floor(lo / step) * step;
+  hi = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let t = lo; t <= hi + 1e-9; t += step) ticks.push(Math.round(t * 10) / 10);
+  return { lo, hi, ticks };
+}
 
 /** from부터 k일씩 묶어 평균 체중을 냄. 점은 그 구간 기록들의 가운데 날짜에 둠 */
 function bucketize(points, from, k) {
