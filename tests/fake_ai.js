@@ -24,6 +24,11 @@ function fakeMeal(note, previous, nowDate) {
   ];
   let question = '';
   const n = note || '';
+  // 제품(영양성분표 공개): 하나는 가짜 DB에 있고 하나는 없음
+  if (/가짜면/.test(n)) items.push({ name: '가짜면 매운맛', searchName: '가짜면 매운맛', grams: 120, gramsMin: 120, gramsMax: 120, eaten: true, conversion: '', packaged: true,
+    est: { kcal: 9, carb: 1, protein: 1, fat: 1, sugar: null, sodium: 10, fiber: null } });
+  if (/없는과자/.test(n)) items.push({ name: '없는과자', searchName: '없는과자', grams: 50, gramsMin: 50, gramsMax: 50, eaten: true, conversion: '', packaged: true,
+    est: { kcal: 500, carb: 60, protein: 6, fat: 26, sugar: 30, sodium: 400, fiber: null } });
   if (/두 숟가락/.test(n)) { items[0].grams = 40; items[0].gramsMin = 40; items[0].gramsMax = 40; items[0].conversion = '밥 두 숟가락 → 40g'; }
   if (/콩나물.*안 먹/.test(n)) items[2].eaten = false;
   if (/국.*반|찌개.*반/.test(n)) { items[1].grams = 100; items[1].conversion = '찌개 반 → 100g'; }
@@ -56,9 +61,11 @@ function fakeMeal(note, previous, nowDate) {
   const newMeal = !(previous && previous.length) || (/먹었|마셨/.test(n) && !/안 먹|안 마|반만|숟가락/.test(n));
   if (newMeal && previous && previous.length && /라면/.test(n)) {
     return { items: [{ name: '라면', searchName: '라면', grams: 500, gramsMin: 450, gramsMax: 550, eaten: true, conversion: '',
-      est: { kcal: 500, carb: 80, protein: 10, fat: 16, sugar: null, sodium: 1800, fiber: null } }], question, when, newMeal };
+      packaged: false, est: { kcal: 500, carb: 80, protein: 10, fat: 16, sugar: null, sodium: 1800, fiber: null } }], question, when, newMeal, summary: '가짜 분석: 라면 500g' };
   }
-  return { items, question, when, newMeal };
+  items.forEach((it) => { if (it.packaged === undefined) it.packaged = false; });
+  const summary = '가짜 분석: ' + items.filter((x) => x.eaten).map((x) => `${x.name} ${x.grams}g`).join(', ');
+  return { items, question, when, newMeal, summary };
 }
 
 /** UrlFetchApp 가짜 처리기. opts.badJsonTimes 만큼 형식이 틀린 응답을 먼저 줌 */

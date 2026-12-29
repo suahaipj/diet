@@ -180,9 +180,11 @@ function analyzeMeal_(req) {
       gramsMax: posNum_(it.gramsMax) || grams,
       eaten: it.eaten !== false,
       conversion: String(it.conversion || '').slice(0, 200),
+      packaged: it.packaged === true,
     };
     if (!item.eaten) return item;
-    const db = foodDbLookup_(item.searchName);
+    // 영양성분표가 공개된 가공식품만 DB에서 찾음. 집밥·조리 음식은 AI 추정값을 씀 (2026-12-30 사용자 결정)
+    const db = item.packaged ? foodDbLookup_(item.searchName, true) : null;
     if (db) {
       item.source = '식약처DB';
       item.dbName = db.name;
@@ -201,7 +203,7 @@ function analyzeMeal_(req) {
   });
   // 이전 카드를 함께 보냈는데 AI가 다른 때 먹은 새 식사로 보면 newMeal=true (화면이 새 카드를 만듦)
   const newMeal = previous.length ? ai.newMeal === true : true;
-  return { ok: true, items: items, question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), newMeal: newMeal, dbReady: !!foodDbKey_() };
+  return { ok: true, items: items, summary: String(ai.summary || '').slice(0, 300), question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), newMeal: newMeal, dbReady: !!foodDbKey_() };
 }
 
 /** AI가 읽은 먹은 때. 형식이 틀린 칸은 버림 (화면은 빈 칸이면 기존 값을 그대로 씀) */
@@ -249,12 +251,12 @@ function foodDbKey_() {
  * 식약처 식품영양성분DB에서 음식명으로 찾아 100g당 값으로 바꿈. 못 찾거나 오류면 null.
  * 기준량(SERVING_SIZE, 예: 100g)이 100이 아니면 100g당으로 환산함. 값이 없는 항목은 빈칸.
  */
-function foodDbLookup_(name) {
+function foodDbLookup_(name, product) {
   const key = foodDbKey_();
   name = String(name || '').trim();
   if (!key || !name) return null;
   const cache = CacheService.getScriptCache();
-  const ck = 'fdb:' + name;
+  const ck = (product ? 'fdbp:' : 'fdb:') + name;
   const hit = cache.get(ck);
   if (hit) return hit === 'none' ? null : JSON.parse(hit);
   let list;
@@ -264,7 +266,7 @@ function foodDbLookup_(name) {
     console.error('식약처 DB 조회 실패: ' + e);
     return null;
   }
-  const best = pickFoodDbItem_(list, name);
+  const best = pickFoodDbItem_(list, name, product);
   const out = best ? foodDbToPer100_(best) : null;
   cache.put(ck, out ? JSON.stringify(out) : 'none', 21600);
   return out;
@@ -283,16 +285,17 @@ function foodDbFetch_(key, name, rows) {
   return items || [];
 }
 
-/** 이름이 똑같은 것 → 품목대표 → 이름으로 시작하는 것 → 첫 번째 */
-function pickFoodDbItem_(list, name) {
+/** 이름이 똑같은 것 → 이름으로 시작하는 것 → 첫 번째. 같은 단계 안에서는 품목대표(제품 찾기면 상용제품) 먼저 */
+function pickFoodDbItem_(list, name, product) {
   if (!list.length) return null;
   const nm = (x) => String(x.FOOD_NM_KR || '').replace(/\s/g, '');
   const want = name.replace(/\s/g, '');
-  const rep = (x) => String(x.DB_CLASS_NM || '').indexOf('대표') >= 0;
+  const rep = (x) => (String(x.DB_CLASS_NM || '').indexOf('대표') >= 0) !== !!product;
   const exact = list.filter((x) => nm(x) === want || nm(x).split('_').pop() === want);
   if (exact.length) return exact.find(rep) || exact[0];
   const starts = list.filter((x) => nm(x).indexOf(want) === 0 || nm(x).split('_').pop().indexOf(want) === 0);
   if (starts.length) return starts.find(rep) || starts[0];
+  if (product) return null; // 제품은 이름이 맞을 때만 씀 (다른 제품 값을 쓰지 않게)
   return list.find(rep) || list[0];
 }
 

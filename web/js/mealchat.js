@@ -176,11 +176,12 @@ export function openMealChat({ date } = {}) {
           } else if (card.saved) ai.push(`이전 카드(${cardLabel(card)})는 저장된 채로 닫음`);
         }
         chat.card = buildCard(r, asNew ? null : card, { date, note, photo: !!photo });
+        if (r.summary) ai.push(r.summary); // AI가 무엇을 보고 어떻게 가정했는지
         const whenText = applyWhen(chat.card, r.when);
         if (whenText) ai.push(whenText);
         if (r.question) ai.push(r.question);
         ai.push(!asNew ? (card.saved ? '고친 내용을 카드에 반영함. 맞으면 다시 저장을 눌러 주셈' : '카드에 반영함') : '새 카드를 확인하고 저장을 눌러 주셈');
-        if (!r.dbReady) ai.push('(식약처 DB 키가 없어 영양값은 모두 AI 추정임)');
+        if (!r.dbReady && r.items.some((x) => x.packaged)) ai.push('(식약처 DB 키가 없어 제품도 AI 추정값을 씀)');
         chat.messages.push({ role: 'ai', text: ai.join('\n') });
       }
       saveChat();
@@ -384,7 +385,7 @@ function renderCard(card) {
         return `<li class="mc-item">
           <div class="mc-item-head">
             <strong>${esc(x.name)}</strong>
-            <span class="tag ${x.source === '식약처DB' ? '' : 'muted-tag'}">${x.source === '식약처DB' ? '식약처' : '추정'}</span>
+            <span class="tag ${x.source === '식약처DB' ? '' : 'muted-tag'}">${x.source === '식약처DB' ? '식약처' : 'AI 추정'}</span>
             <span class="mc-kcal">${kcal === '' ? '—' : fmt(kcal)} kcal</span>
             <button type="button" class="link mc-x" data-remove="${i}" aria-label="${esc(x.name)} 빼기">✕</button>
           </div>
