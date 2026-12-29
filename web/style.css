@@ -464,3 +464,5 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 
 .ic-ex { width: 16px; height: 16px; fill: var(--text); vertical-align: -3px; }
 .cal-marks > span { display: inline-flex; }
+
+.wt-check.ib { color: var(--ok); }
