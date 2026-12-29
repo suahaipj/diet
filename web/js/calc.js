@@ -297,3 +297,74 @@ export function weightOn(weights, date) {
   if (w === null && weights.length) w = weights[0].weight; // 그 전 기록이 없으면 가장 오래된 기록
   return w;
 }
+
+// ---------------------------------------------------------------- 생리 주기 (트래커와 같은 공식)
+
+// 트래커 설정이 비어 있을 때 쓰는 기본값 (트래커의 DEFAULT_SETTINGS와 같음)
+export const PERIOD_DEFAULTS = { defaultCycle: 28, periodLength: 5, predictCount: 3, recentN: 6, showOvulation: false, lutealLength: 14 };
+
+/**
+ * 트래커의 computeStats_ / generatePredictions_ / computeOvulations_와 같은 계산.
+ * 반환: { stats, actual:[{start,end}], predicted:[{start,end}], ovulations:[date] (설정이 켜져 있을 때 오늘 이후만) }
+ */
+export function periodPlan(period, today) {
+  if (!period || !Array.isArray(period.records)) return null;
+  const s = { ...PERIOD_DEFAULTS, ...(period.settings || {}) };
+  const recs = period.records.filter((r) => r.start).slice().sort((a, b) => (a.start < b.start ? -1 : 1));
+  const actual = recs.map((r) => ({ start: r.start, end: r.end || addDays(r.start, s.periodLength - 1) }));
+
+  let stats = { avgCycle: null, stdev: null, count: 0 };
+  if (recs.length >= 2) {
+    const lens = [];
+    for (let i = 1; i < recs.length; i++) lens.push(daysBetween(recs[i - 1].start, recs[i].start));
+    const recent = lens.slice(Math.max(0, lens.length - s.recentN));
+    const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+    const variance = recent.reduce((a, b) => a + (b - avg) ** 2, 0) / recent.length;
+    stats = { avgCycle: Math.round(avg * 10) / 10, stdev: Math.round(Math.sqrt(variance) * 10) / 10, count: recent.length };
+  }
+
+  const predicted = [];
+  if (recs.length) {
+    const cycle = Math.round(stats.avgCycle || s.defaultCycle);
+    let cursor = recs[recs.length - 1].start;
+    for (let i = 0; i < s.predictCount; i++) {
+      cursor = addDays(cursor, cycle);
+      predicted.push({ start: cursor, end: addDays(cursor, s.periodLength - 1) });
+    }
+  }
+
+  const ovulations = [];
+  if (s.showOvulation) {
+    for (let i = 0; i < recs.length - 1; i++) ovulations.push(addDays(recs[i + 1].start, -s.lutealLength));
+    predicted.forEach((p) => ovulations.push(addDays(p.start, -s.lutealLength)));
+  }
+  return { stats, actual, predicted, ovulations: ovulations.filter((d) => d >= today), settings: s };
+}
+
+/** 그 날짜의 상태: { kind: 'actual'|'predicted'|'ovulation', day: 기간 중 며칠째 } 또는 null */
+export function periodDay(plan, date) {
+  if (!plan) return null;
+  const hit = (list, kind) => {
+    const r = list.find((x) => x.start <= date && date <= x.end);
+    return r ? { kind, day: daysBetween(r.start, date) + 1, start: r.start, end: r.end } : null;
+  };
+  return hit(plan.actual, 'actual') || hit(plan.predicted, 'predicted')
+    || (plan.ovulations.includes(date) ? { kind: 'ovulation' } : null);
+}
+
+/** 오늘 화면 한 줄: '생리 2일째', '다음 생리 예정 D-5' 등. 표시할 게 없으면 '' */
+export function periodLine(plan, today) {
+  if (!plan) return '';
+  const d = periodDay(plan, today);
+  if (d && d.kind === 'actual') return `생리 ${d.day}일째`;
+  if (d && d.kind === 'predicted') return `생리 예정 기간 (${d.day}일째, 기록 없음)`;
+  const next = plan.predicted.find((p) => p.start > today);
+  const lastActual = plan.actual[plan.actual.length - 1];
+  // 예정일이 지났는데 새 기록이 없으면 예정일 기준으로 알림
+  const due = plan.predicted[0];
+  if (due && due.start <= today && (!lastActual || lastActual.start < due.start) && !(d && d.kind === 'predicted')) {
+    return `생리 예정일이 ${daysBetween(due.start, today)}일 지남`;
+  }
+  if (next) return `다음 생리 예정 D-${daysBetween(today, next.start)}`;
+  return '';
+}

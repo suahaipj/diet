@@ -126,5 +126,31 @@ t('운동 소모 칼로리 추정', () => {
   assert.strictEqual(C.weightOn(ws, '2026-11-01'), 75);
 });
 
+t('생리 주기: 트래커와 같은 평균·예정일·배란일', () => {
+  // 가짜 기록: 주기 28, 29 → 평균 28.5 → 반올림 29일 (트래커: Math.round(28.5)=29)
+  const period = { records: [{ start: '2026-11-01', end: '' }, { start: '2026-10-04', end: '2026-10-08' }, { start: '2026-11-30', end: '' }],
+    settings: { periodLength: 5, predictCount: 3, recentN: 6, showOvulation: true, lutealLength: 14 } };
+  const plan = C.periodPlan(period, '2026-12-03');
+  assert.strictEqual(plan.stats.avgCycle, 28.5);
+  assert.strictEqual(plan.stats.stdev, 0.5);
+  assert.deepStrictEqual(plan.predicted.map((p) => p.start), ['2026-12-29', '2027-01-27', '2027-02-25']);
+  assert.strictEqual(plan.actual[0].end, '2026-10-08');
+  assert.strictEqual(plan.actual[2].end, '2026-12-04');   // 종료일 없으면 기간 5일
+  assert.deepStrictEqual(plan.ovulations, ['2026-12-15', '2027-01-13', '2027-02-11']); // 오늘 이후만
+  assert.deepStrictEqual(C.periodDay(plan, '2026-12-02'), { kind: 'actual', day: 3, start: '2026-11-30', end: '2026-12-04' });
+  assert.strictEqual(C.periodDay(plan, '2026-12-15').kind, 'ovulation');
+  assert.strictEqual(C.periodDay(plan, '2026-12-30').kind, 'predicted');
+  assert.strictEqual(C.periodLine(plan, '2026-12-02'), '생리 3일째');
+  assert.strictEqual(C.periodLine(plan, '2026-12-20'), '다음 생리 예정 D-9');
+  assert.strictEqual(C.periodLine(plan, '2027-01-05'), '생리 예정일이 7일 지남');
+});
+t('생리 기록 1개면 기본 주기 사용, 기록 없으면 표시 없음', () => {
+  const plan = C.periodPlan({ records: [{ start: '2026-12-01', end: '' }], settings: {} }, '2026-12-10');
+  assert.strictEqual(plan.predicted[0].start, '2026-12-29');
+  assert.deepStrictEqual(plan.ovulations, []); // 배란일 표시 꺼짐(기본)
+  assert.strictEqual(C.periodLine(C.periodPlan({ records: [], settings: {} }, '2026-12-10'), '2026-12-10'), '');
+  assert.strictEqual(C.periodPlan(null, '2026-12-10'), null);
+});
+
 console.log(`\n${pass}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

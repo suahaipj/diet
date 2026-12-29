@@ -2,6 +2,7 @@
 import {
   NUTRIENTS, MEALS, sumNutrients, totalMinutes, ingredientTotals, toNum,
   daysBetween, addDays, localDateString, localTimeString, estimateBurn, weightOn,
+  periodPlan, periodDay, periodLine,
 } from './calc.js';
 import { esc, fmt, dateLabel, shortDate, toast, busy } from './ui.js';
 import * as store from './store.js';
@@ -140,6 +141,7 @@ export function renderToday(el) {
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button>
     </header>
 
+    ${(() => { const pl = periodLine(periodPlan(st.period, today), today); return pl ? `<p class="period-line"><i class="mk per"></i>${esc(pl)}</p>` : ''; })()}
     <div class="coach">
       <div class="coach-avatar glass" aria-hidden="true">🙂</div>
       <p class="bubble">${esc(coachLine(d, goal))}</p>
@@ -277,12 +279,17 @@ function renderMonth(el) {
   const lead = new Date(`${first}T00:00:00`).getDay(); // 0=일요일
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push('<div class="cal-cell empty" aria-hidden="true"></div>');
+  const plan = periodPlan(st.period, today);
+  // 생리 예정일이 있으면 그 달까지 앞으로 넘겨 볼 수 있음
+  const lastPred = plan && plan.predicted.length ? plan.predicted[plan.predicted.length - 1].end.slice(0, 7) : '';
+  const maxMonth = lastPred > today.slice(0, 7) ? lastPred : today.slice(0, 7);
   let recDays = 0;
   let exDays = 0;
   let kcalSum = 0;
   let kcalDays = 0;
   for (let d = first; d <= last; d = addDays(d, 1)) {
     const future = d > today;
+    const pd = periodDay(plan, d);
     const day = st.days.get(d) || { meals: [], exercises: [], suppLogs: [] };
     const kcal = sumNutrients(day.meals)['칼로리_kcal'];
     const g = store.goalOn(d);
@@ -292,11 +299,14 @@ function renderMonth(el) {
     if (day.exercises.length) exDays++;
     if (hasMeal && kcal.known) { kcalSum += kcal.sum; kcalDays++; }
     const marks = [
+      pd && pd.kind === 'ovulation' ? '<i class="mk ov" title="배란 예정"></i>' : '',
       day.exercises.length ? '<i class="mk ex" title="운동"></i>' : '',
       inbodyDays.has(d) ? '<i class="mk ib" title="인바디"></i>' : (weightDays.has(d) ? '<i class="mk wt" title="체중"></i>' : ''),
     ].join('');
-    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}" data-cal="${d}" ${future ? 'disabled' : ''}
-      aria-label="${esc(dateLabel(d))}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}">
+    const perCls = pd ? ` per-${pd.kind}${pd.kind !== 'ovulation' && pd.start === d ? ' per-first' : ''}${pd.kind !== 'ovulation' && pd.end === d ? ' per-last' : ''}` : '';
+    const perText = pd ? { actual: ' 생리', predicted: ' 생리 예정', ovulation: ' 배란 예정' }[pd.kind] : '';
+    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}${perCls}" data-cal="${d}" ${future ? 'disabled' : ''}
+      aria-label="${esc(dateLabel(d))}${perText}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}">
       <span class="cal-num">${Number(d.slice(8))}</span>
       ${hasMeal && goalKcal ? kcalRing(kcal.sum, goalKcal, 'ring cal-ring') : `<span class="cal-ring blank">${hasMeal ? fmt(kcal.sum) : ''}</span>`}
       <span class="cal-marks">${marks}</span>
@@ -308,13 +318,15 @@ function renderMonth(el) {
     <header class="date-nav">
       <button type="button" class="icon-btn" data-month="-1" aria-label="전달">‹</button>
       <h2 class="month-title">${y}년 ${Number(m)}월</h2>
-      <button type="button" class="icon-btn" data-month="1" aria-label="다음달" ${ym >= today.slice(0, 7) ? 'disabled' : ''}>›</button>
+      <button type="button" class="icon-btn" data-month="1" aria-label="다음달" ${ym >= maxMonth ? 'disabled' : ''}>›</button>
     </header>
     <section class="card">
       <div class="cal-head">${['일', '월', '화', '수', '목', '금', '토'].map((w) => `<span>${w}</span>`).join('')}</div>
       <div class="cal-grid">${cells.join('')}</div>
       ${loaded ? '' : '<p class="empty">불러오는 중…</p>'}
-      <p class="muted small cal-legend"><span class="mini-ring"></span> 목표 대비 먹은 칼로리 · <i class="mk ex"></i> 운동 · <i class="mk wt"></i> 체중 · <i class="mk ib"></i> 인바디</p>
+      <p class="muted small cal-legend"><span class="mini-ring"></span> 목표 대비 먹은 칼로리 · <i class="mk ex"></i> 운동 · <i class="mk wt"></i> 체중 · <i class="mk ib"></i> 인바디${plan ? ` · <span class="lg per-a"></span> 생리 · <span class="lg per-p"></span> 예정${plan.settings.showOvulation ? ' · <i class="mk ov"></i> 배란 예정' : ''}` : ''}</p>
+      ${st.period && st.period.error ? `<p class="hint">생리 트래커 시트를 읽지 못함 (${esc(st.period.error)}). 스크립트 속성 PERIOD_SHEET_ID 확인</p>` : ''}
+      ${plan && plan.stats.avgCycle ? `<p class="muted small">평균 주기 ${fmt(plan.stats.avgCycle, 1)}일 (최근 ${plan.stats.count}주기, ±${fmt(plan.stats.stdev, 1)}일) · 생리 트래커 기준</p>` : ''}
     </section>
     <section class="card">
       <dl class="kv">

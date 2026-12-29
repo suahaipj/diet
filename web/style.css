@@ -24,6 +24,8 @@
   --ring-b: #0f7d6b;
   --ring-track: #e6e9ed;
   --chart-line: #8d96a1;
+  --period: #e7a3b1;        /* 생리 표시 (옅은 장밋빛, 강조색 외 유일한 색) */
+  --period-bg: rgba(231, 163, 177, 0.22);
   --card-bg: rgba(255, 255, 255, 0.82);
   --card-border: rgba(255, 255, 255, 0.9);
   --glass-bg: rgba(255, 255, 255, 0.42);
@@ -59,6 +61,8 @@
     --ring-b: #14a38b;
     --ring-track: #2a3542;
     --chart-line: #8e99a6;
+    --period: #e9a6b5;
+    --period-bg: rgba(233, 166, 181, 0.18);
     --card-bg: rgba(30, 41, 54, 0.62);
     --card-border: rgba(255, 255, 255, 0.10);
     --glass-bg: rgba(40, 52, 66, 0.38);
@@ -434,3 +438,16 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .mk.ib { border: 1.5px solid var(--ring-b); box-sizing: border-box; }
 .cal-legend { margin-top: 8px; }
 .mini-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ring-a); vertical-align: -1px; }
+
+/* 생리 트래커 표시 (읽기 전용) */
+.period-line { margin: -6px 0 10px; font-size: 0.85rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.mk.per { background: var(--period); }
+.mk.ov { width: 6px; height: 6px; border: 1.5px solid var(--period); background: none; transform: rotate(45deg); border-radius: 1px; box-sizing: border-box; }
+.cal-cell.per-actual { background: var(--period-bg); border-radius: 0; }
+.cal-cell.per-predicted { background: none; border-radius: 0; box-shadow: inset 0 1.5px 0 0 var(--period), inset 0 -1.5px 0 0 var(--period); }
+.cal-cell.per-actual.per-first, .cal-cell.per-predicted.per-first { border-top-left-radius: 10px; border-bottom-left-radius: 10px; }
+.cal-cell.per-actual.per-last, .cal-cell.per-predicted.per-last { border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+.cal-cell.per-predicted.future, .cal-cell.per-ovulation.future { opacity: 0.8; }
+.lg { display: inline-block; width: 12px; height: 8px; border-radius: 3px; vertical-align: 0; }
+.lg.per-a { background: var(--period-bg); border: 1px solid var(--period); }
+.lg.per-p { border-top: 1.5px solid var(--period); border-bottom: 1.5px solid var(--period); }

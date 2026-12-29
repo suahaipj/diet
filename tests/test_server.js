@@ -275,5 +275,48 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
   });
 }
 
+// ---------------------------------------------------------------- 추가: 생리 트래커 읽기 (가짜 데이터)
+{
+  const { createGasEnv: make } = require('./gas_mock');
+  const P = { ...props, PERIOD_SHEET_ID: 'fake-period-id' };
+  const env = make(CODE, P);
+  env.call = (action, payload = {}) => env.post({ ...payload, action, password: PW });
+  env.ctx.setupSheets();
+  t('PERIOD_SHEET_ID 파일이 없으면 period.error, 나머지는 정상', () => {
+    const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.period.error, 'read_failed');
+  });
+  const pss = env.addSpreadsheet('fake-period-id');
+  t('생리기록 탭이 없으면 no_records_tab', () => {
+    const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
+    assert.strictEqual(r.period.error, 'no_records_tab');
+  });
+  const rec = pss.insertSheet('생리기록');
+  rec.rows.push(['시작일(실제)', '종료일(실제, 선택)', '주기길이(일, 자동)', '메모'],
+    [new Date('2026-11-30T00:00:00Z'), '', 29, ''],
+    [new Date('2026-10-04T00:00:00Z'), new Date('2026-10-08T00:00:00Z'), '', '가짜 메모'],
+    [new Date('2026-11-01T00:00:00Z'), '', 28, '']);
+  const set = pss.insertSheet('설정');
+  set.rows.push(['⚙️ 생리 트래커 설정', '', ''], ['__settings_v2__', '', ''], ['기본 주기(일)', 28, ''],
+    ['생리 기간(일)', 5, ''], ['예측 생성 개수', 3, ''], ['분석에 사용할 최근 주기 수', 6, ''],
+    ['배란일 캘린더 표시', true, ''], ['황체기 길이(일, 배란일 계산용)', 14, '']);
+  t('생리기록·설정을 읽어 날짜순으로 돌려줌, 그 파일은 건드리지 않음', () => {
+    const before = JSON.stringify(rec.rows);
+    const r = env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' });
+    assert.deepStrictEqual(r.period.records.map((x) => x.start), ['2026-10-04', '2026-11-01', '2026-11-30']);
+    assert.strictEqual(r.period.records[0].end, '2026-10-08');
+    assert.strictEqual(r.period.records[0].note, '가짜 메모');
+    assert.deepStrictEqual(r.period.settings, { defaultCycle: 28, periodLength: 5, predictCount: 3, recentN: 6, showOvulation: true, lutealLength: 14 });
+    assert.strictEqual(JSON.stringify(rec.rows), before);
+  });
+}
+{
+  const env = fresh();
+  t('PERIOD_SHEET_ID가 없으면 period는 null', () => {
+    assert.strictEqual(env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' }).period, null);
+  });
+}
+
 console.log(`\n${pass}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);

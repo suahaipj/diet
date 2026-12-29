@@ -73,10 +73,23 @@ function createGasEnv(codePaths, props) {
     getSpreadsheetTimeZone: () => 'Asia/Seoul',
   };
 
+  // 다른 스프레드시트 파일(예: 생리 트래커). 테스트에서 addSpreadsheet(id)로 만듦
+  const others = {};
+  function addSpreadsheet(id) {
+    const own = {};
+    others[id] = {
+      sheets: own,
+      getSheetByName: (n) => own[n] || null,
+      insertSheet: (n) => (own[n] = makeSheet(n)),
+      getSpreadsheetTimeZone: () => 'Asia/Seoul',
+    };
+    return others[id];
+  }
+
   const cacheStore = {};
   const ctx = {
     console: { log() {}, error: console.error },
-    SpreadsheetApp: { openById: (id) => { if (id !== props.SHEET_ID) throw new Error('bad id'); return ss; } },
+    SpreadsheetApp: { openById: (id) => { if (id === props.SHEET_ID) return ss; if (others[id]) return others[id]; throw new Error('bad id'); } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cacheStore[k] || null, put: (k, v) => (cacheStore[k] = v) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
@@ -104,7 +117,7 @@ function createGasEnv(codePaths, props) {
     postData: { contents: typeof obj === 'string' ? obj : JSON.stringify(obj) },
   }).body);
 
-  return { ctx, sheets, cacheStore, post };
+  return { ctx, sheets, cacheStore, post, addSpreadsheet };
 }
 
 module.exports = { createGasEnv };

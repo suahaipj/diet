@@ -192,7 +192,60 @@ function load_(from, to, today) {
     meals: meals.rows.filter(inPeriod).map(stripRow_),
     exercises: exercises.rows.filter(inPeriod).map(stripRow_),
     suppLogs: suppLogs.rows.filter(inPeriod).map(stripRow_),
+    period: readPeriod_(),
   };
+}
+
+/* ============================== 생리 트래커 (읽기 전용) ==============================
+ * 사용자가 따로 쓰는 '생리 주기 트래커' 스프레드시트를 읽기만 함. 그 파일에는 쓰지 않음.
+ * 스크립트 속성 PERIOD_SHEET_ID가 없으면 null. 읽기 실패해도 식단 앱은 계속 동작함.
+ * 트래커와 같은 방식으로 읽음: 생리기록 탭 1열 시작일, 2열 종료일, 4열 메모 / 설정 탭 A열 항목, B열 값.
+ */
+const PERIOD_TABS = { records: '생리기록', settings: '설정' };
+const PERIOD_SETTING_KEYS = {
+  defaultCycle: '기본 주기(일)',
+  periodLength: '생리 기간(일)',
+  predictCount: '예측 생성 개수',
+  recentN: '분석에 사용할 최근 주기 수',
+  showOvulation: '배란일 캘린더 표시',
+  lutealLength: '황체기 길이(일, 배란일 계산용)',
+};
+
+function readPeriod_() {
+  const id = PropertiesService.getScriptProperties().getProperty('PERIOD_SHEET_ID');
+  if (!id) return null;
+  try {
+    const ss = SpreadsheetApp.openById(id);
+    const tz = ss.getSpreadsheetTimeZone();
+    const recSheet = ss.getSheetByName(PERIOD_TABS.records);
+    if (!recSheet) return { error: 'no_records_tab' };
+    const records = [];
+    const lastRow = recSheet.getLastRow();
+    if (lastRow >= 2) {
+      recSheet.getRange(2, 1, lastRow - 1, 4).getValues().forEach((row) => {
+        const start = cellToDateString_(row[0], tz);
+        if (!start) return;
+        records.push({ start: start, end: cellToDateString_(row[1], tz) || '', note: String(row[3] == null ? '' : row[3]).slice(0, MAX_TEXT) });
+      });
+    }
+    records.sort((a, b) => (a.start < b.start ? -1 : 1));
+
+    const settings = {};
+    const setSheet = ss.getSheetByName(PERIOD_TABS.settings);
+    if (setSheet && setSheet.getLastRow() >= 1) {
+      const map = {};
+      setSheet.getRange(1, 1, setSheet.getLastRow(), 2).getValues().forEach((r) => { if (r[0]) map[String(r[0]).trim()] = r[1]; });
+      Object.keys(PERIOD_SETTING_KEYS).forEach((k) => {
+        const v = map[PERIOD_SETTING_KEYS[k]];
+        if (k === 'showOvulation') settings[k] = v === true || String(v).toUpperCase() === 'TRUE';
+        else if (v !== undefined && v !== '' && !isNaN(Number(v))) settings[k] = Number(v);
+      });
+    }
+    return { records: records, settings: settings };
+  } catch (e) {
+    console.error(e);
+    return { error: 'read_failed' };
+  }
 }
 
 /** 최근 체중 기록을 날짜 내림차순으로 돌려줌. 시트에서 직접 고친 값도 그대로 읽음. */

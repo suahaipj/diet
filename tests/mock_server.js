@@ -12,7 +12,16 @@ const { createGasEnv } = require('./gas_mock');
 const root = path.join(__dirname, '..');
 const webDir = path.join(root, 'web');
 const PW = 'test-pw-가짜';
-const env = createGasEnv([path.join(root, 'apps-script', 'Code.gs')], { APP_PASSWORD: PW, SHEET_ID: 'fake-id' });
+const env = createGasEnv([path.join(root, 'apps-script', 'Code.gs')], { APP_PASSWORD: PW, SHEET_ID: 'fake-id', PERIOD_SHEET_ID: 'fake-period-id' });
+if (process.argv.includes('--seed')) {
+  // 가짜 생리 트래커 파일 (실제 기록 아님): 오늘 기준 3일 전 시작, 그 전 주기 28·30일
+  const pss = env.addSpreadsheet('fake-period-id');
+  const ago = (n) => new Date(Date.now() - n * 86400000);
+  pss.insertSheet('생리기록').rows.push(['시작일(실제)', '종료일(실제, 선택)', '주기길이(일, 자동)', '메모'],
+    [ago(61), '', '', ''], [ago(33), ago(29), 28, ''], [ago(3), '', 30, '']);
+  pss.insertSheet('설정').rows.push(['기본 주기(일)', 28], ['생리 기간(일)', 5], ['예측 생성 개수', 3],
+    ['분석에 사용할 최근 주기 수', 6], ['배란일 캘린더 표시', true], ['황체기 길이(일, 배란일 계산용)', 14]);
+}
 env.ctx.setupSheets();
 
 if (process.argv.includes('--seed')) {
