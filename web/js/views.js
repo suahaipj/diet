@@ -331,43 +331,88 @@ export function renderCoach(el) {
 
 // ---------------------------------------------------------------- 목표
 
-function weightChart(weights, goal) {
+// 체중 추세 표시 기간. 이 기기 설정으로 저장함 (기본 1년, 2026-12-30 사용자 요청)
+export const CHART_RANGES = [
+  { key: '1m', label: '1개월', days: 30 },
+  { key: '3m', label: '3개월', days: 91 },
+  { key: '6m', label: '6개월', days: 182 },
+  { key: '1y', label: '1년', days: 365 },
+  { key: 'all', label: '전체', days: null },
+];
+const CHART_RANGE_KEY = 'diet-app-chart-range';
+export function chartRange() {
+  let k = null;
+  try { k = localStorage.getItem(CHART_RANGE_KEY); } catch (e) { /* 무시 */ }
+  return CHART_RANGES.find((r) => r.key === k) || CHART_RANGES.find((r) => r.key === '1y');
+}
+export function setChartRange(key) {
+  try { localStorage.setItem(CHART_RANGE_KEY, key); } catch (e) { /* 무시 */ }
+}
+
+const INBODY_MARK_KEYS = ['골격근량_kg', '체지방량_kg', '체지방률_%', '기초대사량_kcal', '내장지방레벨'];
+
+/** 체중 추세: 목표 기간과 상관없이 고른 기간 전체를 그림. 목표가 있으면 계획선을 겹쳐 그림 */
+function weightChart(weights, goal, body = []) {
   const W = 320;
   const H = 150;
   const pad = { l: 34, r: 10, t: 10, b: 22 };
-  let from;
-  let to;
-  if (goal) {
-    from = goal['시작일'];
-    to = goal['종료일'];
-  } else {
-    to = localDateString();
-    from = addDays(to, -60);
-  }
-  const pts = weights.filter((w) => w.date >= from && w.date <= to && w.weight !== null);
+  const range = chartRange();
+  const today = localDateString();
+  const all = weights.filter((w) => w.weight !== null);
+  let to = today;
+  if (goal && goal['종료일'] > to) to = goal['종료일']; // 계획선 끝까지 보이게
+  let from = range.days ? addDays(today, -range.days) : (all.length ? all[0].date : addDays(today, -30));
+  if (all.length && range.days === null && all[0].date > from) from = all[0].date;
+  if (from >= to) from = addDays(to, -1);
+
+  const inbodyDates = new Set(body.filter((r) => INBODY_MARK_KEYS.some((k) => toNum(r[k]) !== null)).map((r) => r['날짜']));
+  const pts = all.filter((w) => w.date >= from && w.date <= to);
   const ys = pts.map((p) => p.weight);
-  if (goal) ys.push(toNum(goal['시작체중_kg']), toNum(goal['목표체중_kg']));
-  const clean = ys.filter((y) => y !== null);
-  if (!clean.length) return '<p class="empty">체중 기록 없음</p>';
-  const yMin = Math.floor(Math.min(...clean) - 0.5);
-  const yMax = Math.ceil(Math.max(...clean) + 0.5);
+
+  // 계획선: 목표 기간 중 화면 범위에 들어오는 부분만
+  let plan = null;
+  if (goal && toNum(goal['시작체중_kg']) !== null && toNum(goal['목표체중_kg']) !== null) {
+    const gs = goal['시작일'];
+    const ge = goal['종료일'];
+    const w0 = toNum(goal['시작체중_kg']);
+    const w1 = toNum(goal['목표체중_kg']);
+    const at = (d) => w0 + (w1 - w0) * (daysBetween(gs, d) / Math.max(1, daysBetween(gs, ge)));
+    const a = gs < from ? from : gs;
+    const b = ge > to ? to : ge;
+    if (a < b) {
+      plan = { a, b, wa: at(a), wb: at(b) };
+      ys.push(plan.wa, plan.wb);
+    }
+  }
+  if (!ys.length) return '<p class="empty">이 기간에 체중 기록 없음</p>';
+  const yMin = Math.floor(Math.min(...ys) - 0.5);
+  const yMax = Math.ceil(Math.max(...ys) + 0.5);
   const span = Math.max(1, daysBetween(from, to));
   const x = (d) => pad.l + (daysBetween(from, d) / span) * (W - pad.l - pad.r);
   const y = (v) => pad.t + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - pad.t - pad.b);
+  const label = (d) => (span > 200 ? `${d.slice(2, 4)}.${d.slice(5, 7)}` : shortDate(d));
   const line = pts.map((p) => `${x(p.date).toFixed(1)},${y(p.weight).toFixed(1)}`).join(' ');
-  const plan = goal && toNum(goal['시작체중_kg']) !== null && toNum(goal['목표체중_kg']) !== null
-    ? `<line x1="${x(from)}" y1="${y(goal['시작체중_kg'])}" x2="${x(to)}" y2="${y(goal['목표체중_kg'])}" class="plan"/>` : '';
+  const r = pts.length > 120 ? 1.6 : 3;
+  const hasInbody = pts.some((p) => inbodyDates.has(p.date));
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록">
     <text x="4" y="${y(yMax) + 4}" class="axis">${yMax}</text>
     <text x="4" y="${y(yMin) + 4}" class="axis">${yMin}</text>
     <line x1="${pad.l}" y1="${H - pad.b}" x2="${W - pad.r}" y2="${H - pad.b}" class="base"/>
-    <text x="${pad.l}" y="${H - 6}" class="axis">${esc(shortDate(from))}</text>
-    <text x="${W - pad.r}" y="${H - 6}" class="axis" text-anchor="end">${esc(shortDate(to))}</text>
-    ${plan}
+    <text x="${pad.l}" y="${H - 6}" class="axis">${esc(label(from))}</text>
+    <text x="${W - pad.r}" y="${H - 6}" class="axis" text-anchor="end">${esc(label(to))}</text>
+    ${plan ? `<line x1="${x(plan.a)}" y1="${y(plan.wa)}" x2="${x(plan.b)}" y2="${y(plan.wb)}" class="plan"/>` : ''}
     ${pts.length > 1 ? `<polyline points="${line}" class="line"/>` : ''}
-    ${pts.map((p) => `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="3" class="pt"><title>${esc(p.date)} ${esc(p.weight)}kg</title></circle>`).join('')}
+    ${pts.map((p) => inbodyDates.has(p.date)
+      ? `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="4.5" class="pt-inbody"><title>${esc(p.date)} ${esc(p.weight)}kg (인바디)</title></circle>`
+      : `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="${r}" class="pt"><title>${esc(p.date)} ${esc(p.weight)}kg</title></circle>`).join('')}
   </svg>
-  ${goal ? '<p class="muted small">점선: 시작 체중에서 목표 체중까지 계획선</p>' : '<p class="muted small">최근 60일</p>'}`;
+  <p class="muted small">${[plan ? '점선: 목표 계획선' : '', hasInbody ? '○ 인바디 측정' : ''].filter(Boolean).join(' · ')}</p>`;
+}
+
+function chartRangeSeg() {
+  const cur = chartRange().key;
+  return `<div class="range-seg" role="group" aria-label="표시 기간">${CHART_RANGES.map((r) =>
+    `<button type="button" data-range="${r.key}" class="${r.key === cur ? 'on' : ''}" aria-pressed="${r.key === cur}">${r.label}</button>`).join('')}</div>`;
 }
 
 const INBODY_KEYS = [
@@ -438,7 +483,8 @@ export function renderGoal(el) {
     ${goalCard}
     <section class="card">
       <div class="card-head"><h3>체중 추세</h3>${goal ? '' : '<button type="button" class="btn small" data-act="weight">체중 기록</button>'}</div>
-      ${weightChart(st.weights, goal)}
+      ${chartRangeSeg()}
+      ${weightChart(st.weights, goal, st.body)}
     </section>
     ${inbodyCard(st.body)}
     <section class="card">
@@ -464,6 +510,8 @@ export function renderGoal(el) {
 
 export function bindGoal(el, { openSettings }) {
   el.addEventListener('click', (e) => {
+    const rb = e.target.closest('[data-range]');
+    if (rb) { setChartRange(rb.dataset.range); renderGoal(el); return; }
     const act = e.target.closest('[data-act]');
     if (!act) return;
     const a = act.dataset.act;
