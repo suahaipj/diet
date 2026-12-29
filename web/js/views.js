@@ -360,7 +360,6 @@ function weightChart(weights, goal, body = []) {
   const today = localDateString();
   const all = weights.filter((w) => w.weight !== null);
   let to = today;
-  if (goal && goal['종료일'] > to) to = goal['종료일']; // 계획선 끝까지 보이게
   let from = range.days ? addDays(today, -range.days) : (all.length ? all[0].date : addDays(today, -30));
   if (all.length && range.days === null && all[0].date > from) from = all[0].date;
   if (from >= to) from = addDays(to, -1);
