@@ -20,6 +20,9 @@
   --c-fat: #a1a9b3;
   --c-sugar: #c3c9d0;
   --ring: #2f363e;
+  --ring-a: #2cc2a6;   /* 칼로리 링 그라데이션 (화면에서 유일한 색) */
+  --ring-b: #0f7d6b;
+  --ring-track: #e6e9ed;
   --card-bg: rgba(255, 255, 255, 0.82);
   --card-border: rgba(255, 255, 255, 0.9);
   --glass-bg: rgba(255, 255, 255, 0.42);
@@ -51,6 +54,9 @@
     --c-fat: #8e98a3;
     --c-sugar: #67717d;
     --ring: #f1f4f7;
+    --ring-a: #6ee7d0;
+    --ring-b: #14a38b;
+    --ring-track: #2a3542;
     --card-bg: rgba(30, 41, 54, 0.62);
     --card-border: rgba(255, 255, 255, 0.10);
     --glass-bg: rgba(40, 52, 66, 0.38);
@@ -155,8 +161,8 @@ small, .small { font-size: 0.82rem; }
 .big small { font-size: 0.95rem; font-weight: 600; }
 .ring { width: 72px; height: 72px; flex: none; }
 .ring circle { fill: none; stroke-width: 10; }
-.ring-bg { stroke: color-mix(in srgb, var(--text) 8%, transparent); }
-.ring-fg { stroke: var(--ring); stroke-linecap: round; transition: stroke-dasharray 0.4s; }
+.ring-bg { stroke: var(--ring-track); }
+.ring-fg { stroke: url(#ring-grad); stroke-linecap: round; transition: stroke-dasharray 0.4s; }
 
 .macro + .macro { margin-top: 10px; }
 .macro-head { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; }
@@ -314,9 +320,9 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .tabbar .tabs button.on { color: var(--text); font-weight: 700; background: color-mix(in srgb, var(--text) 9%, transparent); border-radius: 18px; margin: 0 4px; }
 .tabbar .tabs button.on svg { stroke-width: 2.2; }
 .tabbar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* + 버튼: 탭 바 가운데에서 위로 솟은 원. 유리 위에 유리를 겹치지 않도록 불투명 면에 테두리만 줌 */
+/* + 버튼: 탭 바 가운데 원 (2026-12-30 사용자 요청으로 위로 솟지 않고 바 높이 가운데에 둠). 유리 위에 유리를 겹치지 않도록 불투명 면에 테두리만 줌 */
 .tabbar .add-fab {
-  width: 56px; height: 56px; border-radius: 50%; justify-self: center; margin-top: -26px;
+  width: 50px; height: 50px; border-radius: 50%; justify-self: center; align-self: center; margin: 0;
   background: var(--card-bg); border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow); color: var(--text); min-height: 0;
   /* iPhone Safari 버튼 기본 여백 때문에 + 가 한쪽으로 밀리는 문제 */

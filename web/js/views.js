@@ -64,6 +64,9 @@ function kcalRing(eaten, goal) {
   const c = 2 * Math.PI * r;
   const p = pct(eaten, goal) / 100;
   return `<svg class="ring" viewBox="0 0 64 64" aria-hidden="true">
+    <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" style="stop-color:var(--ring-a)"/><stop offset="1" style="stop-color:var(--ring-b)"/>
+    </linearGradient></defs>
     <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
     <circle cx="32" cy="32" r="${r}" class="ring-fg" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>
   </svg>`;
