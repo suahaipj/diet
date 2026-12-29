@@ -397,12 +397,13 @@ function weightChart(weights, goal, body = []) {
   const y = (v) => pad.t + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - pad.t - pad.b);
   const label = (d) => (span > 200 ? `${d.slice(2, 4)}.${d.slice(5, 7)}` : shortDate(d));
   const line = pts.map((p) => `${x(p.date).toFixed(1)},${y(p.weight).toFixed(1)}`).join(' ');
-  const r = pts.length > 30 ? 2 : 3; // 점이 많으면 작게
+  const dense = pts.length > 30; // 점이 많으면 점은 숨기고 선만 (누르면 그 점만 보임)
+  const r = 2.5;
   const ibPts = raw.filter((p) => inbodyDates.has(p.date));
   const hasInbody = ibPts.length > 0;
   const avgText = { 3: '3일 평균', 7: '주 평균', 14: '2주 평균', 30: '월 평균' }[bucketDays];
   return `<div class="chart-wrap" data-chart>
-  <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록. 점을 누르면 자세히 보임">
+  <svg class="chart${dense ? ' dense' : ''}" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록. 점을 누르면 자세히 보임">
     <text x="4" y="${y(yMax) + 4}" class="axis">${yMax}</text>
     <text x="4" y="${y(yMin) + 4}" class="axis">${yMin}</text>
     <line x1="${pad.l}" y1="${H - pad.b}" x2="${W - pad.r}" y2="${H - pad.b}" class="base"/>
@@ -418,7 +419,7 @@ function weightChart(weights, goal, body = []) {
   </svg>
   <div class="chart-tip" hidden></div>
   </div>
-  <p class="muted small">${[avgText ? `● ${avgText} (기록 ${raw.length}개)` : '', plan ? '점선: 목표 계획선' : '', hasInbody ? '○ 인바디 측정' : ''].filter(Boolean).join(' · ')}</p>`;
+  <p class="muted small">${[avgText ? `선: ${avgText} (기록 ${raw.length}개)` : '', plan ? '점선: 목표 계획선' : '', hasInbody ? '○ 인바디 측정' : ''].filter(Boolean).join(' · ')}</p>`;
 }
 
 /** 그래프를 누른 위치에서 가장 가까운 점의 날짜·체중·인바디 값을 말풍선으로 보여 줌 */

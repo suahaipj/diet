@@ -23,6 +23,7 @@
   --ring-a: #2cc2a6;   /* 칼로리 링 그라데이션 (화면에서 유일한 색) */
   --ring-b: #0f7d6b;
   --ring-track: #e6e9ed;
+  --chart-line: #8d96a1;
   --card-bg: rgba(255, 255, 255, 0.82);
   --card-border: rgba(255, 255, 255, 0.9);
   --glass-bg: rgba(255, 255, 255, 0.42);
@@ -57,6 +58,7 @@
     --ring-a: #6ee7d0;
     --ring-b: #14a38b;
     --ring-track: #2a3542;
+    --chart-line: #8e99a6;
     --card-bg: rgba(30, 41, 54, 0.62);
     --card-border: rgba(255, 255, 255, 0.10);
     --glass-bg: rgba(40, 52, 66, 0.38);
@@ -225,11 +227,14 @@ small, .small { font-size: 0.82rem; }
 .chart { width: 100%; height: auto; display: block; }
 .chart .axis { font-size: 10px; fill: var(--muted); }
 .chart .base { stroke: var(--line); }
-.chart .line { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
-.chart .pt { fill: var(--text); }
-.chart .pt-inbody { fill: var(--card-bg); stroke: var(--text); stroke-width: 2; }
+/* 2026-12-30 사용자 요청: 선과 점을 얇고 옅게. 점이 많으면 점은 숨기고 누른 점만 보임 */
+.chart .line { fill: none; stroke: var(--chart-line); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+.chart .pt { fill: var(--card-bg); stroke: var(--chart-line); stroke-width: 1.2; }
+.chart.dense .pt { opacity: 0; }
+.chart.dense .pt.sel { opacity: 1; }
+.chart .pt-inbody { fill: var(--card-bg); stroke: var(--ring-b); stroke-width: 1.6; }
 .chart-wrap { position: relative; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.chart .sel { stroke: var(--ring-b); stroke-width: 3; r: 6; }
+.chart .sel { fill: var(--ring-b); stroke: var(--card-bg); stroke-width: 2; r: 5; }
 .chart-tip {
   position: absolute; z-index: 2; min-width: 120px; max-width: 220px; padding: 8px 10px; border-radius: 12px;
   background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,0.15);
