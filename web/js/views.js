@@ -116,6 +116,30 @@ function syncBadge() {
     : `<span class="sync">시트에 저장 중 ${n}</span>`;
 }
 
+/** 하루 메모 카드 (오늘 화면·일 보기 공용). 내 상황 탭 메모 칸에 저장됨 */
+function memoCard(date, title) {
+  const memo = store.memoOn(date);
+  return `
+    <section class="card memo-card" aria-label="${esc(title)}">
+      <form data-memo="${esc(date)}">
+        <label class="label" for="memo-${esc(date)}">${esc(title)}</label>
+        <textarea id="memo-${esc(date)}" name="memo" rows="2" maxlength="1000"
+          placeholder="컨디션, 회식, 특이사항 등">${esc(memo)}</textarea>
+        <div class="card-foot"><button type="submit" class="btn small">${memo ? '메모 고침' : '메모 저장'}</button></div>
+      </form>
+    </section>`;
+}
+
+/** 메모 저장 처리 (오늘·기록 탭 공용) */
+async function submitMemo(e) {
+  const f = e.target.closest('[data-memo]');
+  if (!f) return false;
+  e.preventDefault();
+  const r = await busy(e.submitter, () => store.saveMemo(f.dataset.memo, f.elements.memo.value));
+  if (r.ok) toast(r.cleared ? '메모 지움' : '메모 저장함'); else toast(errorText(r), 'error');
+  return true;
+}
+
 export function renderToday(el) {
   const st = store.state;
   const today = localDateString();
@@ -200,7 +224,8 @@ export function renderToday(el) {
         <span>kg</span>
         <button type="submit" class="btn small">저장</button>
       </form>
-    </section>`;
+    </section>
+    ${memoCard(today, '오늘 메모')}`;
 }
 
 export function bindToday(el) {
@@ -231,6 +256,7 @@ export function bindToday(el) {
     }
   });
   el.addEventListener('submit', async (e) => {
+    if (e.target.closest('[data-memo]')) { submitMemo(e); return; }
     if (!e.target.matches('[data-weight]')) return;
     e.preventDefault();
     const v = e.target.elements.weight.value;
@@ -244,9 +270,17 @@ export function bindToday(el) {
 
 let recordsDate = null;
 
-// 기록 탭 보기 방식(일/월). 이 기기에 기억함
-let recordsMode = (() => { try { return localStorage.getItem('diet-app-records-mode') || 'day'; } catch (e) { return 'day'; } })();
+// 기록 탭 보기 방식(일/월). 탭에 들어올 때마다 월(캘린더)로 시작함
+let recordsMode = 'month';
 let recordsMonth = null; // 'YYYY-MM'
+let recordsSel = null;   // 캘린더에서 고른 날짜 (아래 요약 블럭)
+
+/** 다른 탭에서 기록 탭으로 들어올 때: 이번 달 캘린더 + 오늘 요약 */
+export function resetRecords() {
+  recordsMode = 'month';
+  recordsMonth = localDateString().slice(0, 7);
+  recordsSel = localDateString();
+}
 
 function modeSeg() {
   return `<div class="range-seg mode-seg" role="group" aria-label="보기 방식">
@@ -307,7 +341,7 @@ function renderMonth(el) {
     ].join('');
     const perCls = pd ? ` per-${pd.kind}${pd.kind !== 'ovulation' && pd.start === d ? ' per-first' : ''}${pd.kind !== 'ovulation' && pd.end === d ? ' per-last' : ''}` : '';
     const perText = pd ? { actual: ' 생리', predicted: ' 생리 예정', ovulation: ' 배란 예정' }[pd.kind] : '';
-    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}${perCls}" data-cal="${d}" ${future ? 'disabled' : ''}
+    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}${d === recordsSel ? ' sel' : ''}${perCls}" data-cal="${d}" ${future ? 'disabled' : ''} aria-pressed="${d === recordsSel}"
       aria-label="${esc(dateLabel(d))}${perText}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}${inbodyDays.has(d) ? ' 인바디 측정' : (weightDays.has(d) ? ' 체중 기록' : '')}">
       <span class="cal-num">${Number(d.slice(8))}</span>
       <span class="cal-ring-wrap">
@@ -335,12 +369,47 @@ function renderMonth(el) {
       ${st.period && st.period.error ? `<p class="hint">생리 트래커 시트를 읽지 못함 (${esc(st.period.error)}). 스크립트 속성 PERIOD_SHEET_ID 확인</p>` : ''}
       ${plan && plan.stats.avgCycle ? `<p class="muted small">평균 주기 ${fmt(plan.stats.avgCycle, 1)}일 (최근 ${plan.stats.count}주기, ±${fmt(plan.stats.stdev, 1)}일) · 생리 트래커 기준</p>` : ''}
     </section>
+    ${recordsSel && recordsSel.slice(0, 7) === ym ? daySummary(recordsSel, plan, weightDays, inbodyDays) : ''}
     <section class="card">
       <dl class="kv">
         <div><dt>기록한 날</dt><dd>${recDays}일</dd></div>
         <div><dt>운동한 날</dt><dd>${exDays}일</dd></div>
         <div><dt>하루 평균 섭취</dt><dd>${kcalDays ? fmt(Math.round(kcalSum / kcalDays)) + ' kcal' : '—'}</dd></div>
       </dl>
+    </section>`;
+}
+
+/** 캘린더 아래 그날 간단 기록: 체중, kcal, 탄단지, 운동 1개 외 n개, (메모), 생리 상태 */
+function daySummary(date, plan, weightDays, inbodyDays) {
+  const st = store.state;
+  const day = st.days.get(date);
+  const loaded = st.loaded.has(date);
+  const lines = [];
+  const w = st.weights.find((x) => x.date === date);
+  if (w) lines.push(['체중', `${fmt(w.weight, 1)} kg${inbodyDays.has(date) ? ' · 인바디' : ''}`]);
+  if (day && day.meals.length) {
+    const s = sumNutrients(day.meals);
+    const g = store.goalOn(date);
+    const goalKcal = g ? toNum(g['목표_kcal']) : null;
+    lines.push(['칼로리', `${sv(s['칼로리_kcal'])} kcal${goalKcal ? ` / 목표 ${fmt(goalKcal)}` : ''}`]);
+    lines.push(['탄단지', `탄 ${sv(s['탄수화물_g'])}g 단 ${sv(s['단백질_g'])}g 지 ${sv(s['지방_g'])}g`]);
+  }
+  if (day && day.exercises.length) {
+    const n = day.exercises.length;
+    lines.push(['운동', `${day.exercises[0]['종목']}${n > 1 ? ` 외 ${n - 1}개` : ''}`]);
+  }
+  const memo = store.memoOn(date);
+  if (memo) lines.push(['메모', memo]);
+  const pd = periodDay(plan, date);
+  if (pd) {
+    lines.push(['생리', pd.kind === 'actual' ? `생리 ${pd.day}일째` : pd.kind === 'predicted' ? `생리 예정 (${pd.day}일째)` : '배란 예정일']);
+  }
+  return `
+    <section class="card day-sum" aria-label="${esc(dateLabel(date))} 요약">
+      <div class="card-head"><h3>${esc(dateLabel(date))}</h3></div>
+      ${!loaded && !lines.length ? '<p class="empty">불러오는 중…</p>' : lines.length ? `<dl class="sum-list">${lines.map(([k, v]) => `
+        <div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : '<p class="empty">기록 없음</p>'}
+      <div class="card-foot"><button type="button" class="btn small" data-detail="${esc(date)}">자세히 보기 ›</button></div>
     </section>`;
 }
 
@@ -402,7 +471,8 @@ export function renderRecords(el) {
           <small class="muted">${esc(x['일시'].slice(11))}</small></li>`;
       }).join('')}</ul>` : '<p class="empty">영양제 기록 없음</p>'}
       ${isToday ? '' : '<p class="hint">영양제 체크는 오늘 화면에서 함</p>'}
-    </section>`}`;
+    </section>
+    ${memoCard(date, '메모')}`}`;
 }
 
 export function bindRecords(el, rerender) {
@@ -430,17 +500,27 @@ export function bindRecords(el, rerender) {
     const md = e.target.closest('[data-mode]');
     if (md) {
       recordsMode = md.dataset.mode;
-      try { localStorage.setItem('diet-app-records-mode', recordsMode); } catch (err) { /* 무시 */ }
-      if (recordsMode === 'month') { recordsMonth = (recordsDate || localDateString()).slice(0, 7); rerender(); loadMonth(); } else go(recordsDate || localDateString());
+      if (recordsMode === 'month') {
+        const base = recordsDate || localDateString();
+        recordsMonth = base.slice(0, 7);
+        recordsSel = base;
+        rerender(); loadMonth();
+      } else go(recordsSel || recordsDate || localDateString());
       return;
     }
     const mn = e.target.closest('[data-month]');
     if (mn) { recordsMonth = shiftMonth(recordsMonth, Number(mn.dataset.month)); rerender(); loadMonth(); return; }
     const cd = e.target.closest('[data-cal]');
     if (cd) {
+      recordsSel = cd.dataset.cal;
+      rerender();
+      return;
+    }
+    const dt = e.target.closest('[data-detail]');
+    if (dt) {
       recordsMode = 'day';
-      try { localStorage.setItem('diet-app-records-mode', 'day'); } catch (err) { /* 무시 */ }
-      go(cd.dataset.cal);
+      go(dt.dataset.detail);
+      window.scrollTo(0, 0);
       return;
     }
     const nav = e.target.closest('[data-day]');
@@ -458,6 +538,7 @@ export function bindRecords(el, rerender) {
   el.addEventListener('change', (e) => {
     if (e.target.matches('[data-pick]') && e.target.value) go(e.target.value);
   });
+  el.addEventListener('submit', submitMemo);
 }
 
 /** 기록 탭을 열 때: 월 보기면 그 달을 불러옴 */

@@ -143,6 +143,14 @@ function applyLocal(action, p) {
     Object.entries(item).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined) b[k] = v; });
     state.body.sort((a, c) => (a['날짜'] < c['날짜'] ? -1 : 1));
     if (item['체중_kg'] !== '' && item['체중_kg'] != null) setWeightLocal(item['날짜'], round1(item['체중_kg']));
+  } else if (action === 'saveMemo') {
+    // 메모 지우기 (서버와 같게: 다른 값이 없으면 줄째 뺌)
+    const b = state.body.find((x) => x['날짜'] === p.date);
+    if (b) {
+      b['메모'] = p.memo || '';
+      const empty = Object.entries(b).every(([k, v]) => k === '날짜' || v === '' || v === null || v === undefined);
+      if (empty) state.body = state.body.filter((x) => x !== b);
+    }
   }
 }
 
@@ -303,6 +311,21 @@ export async function saveBody(item) {
   const updated = state.body.some((x) => x['날짜'] === item['날짜']);
   enqueue('saveBody', { item });
   return { ok: true, queued: true, updated };
+}
+
+/** 그날 메모 (내 상황 탭 메모 칸). 없으면 '' */
+export function memoOn(date) {
+  const b = state.body.find((x) => x['날짜'] === date);
+  return b && b['메모'] ? String(b['메모']) : '';
+}
+
+/** 하루 메모 저장. 내용이 있으면 saveBody(옛 서버 코드도 받음), 비우면 saveMemo로 지움 */
+export async function saveMemo(date, memo) {
+  const text = String(memo || '').trim().slice(0, 1000);
+  const had = memoOn(date) !== '';
+  if (text) enqueue('saveBody', { item: { '날짜': date, '메모': text } });
+  else if (had) enqueue('saveMemo', { date, memo: '' });
+  return { ok: true, queued: true, cleared: !text };
 }
 
 // 목표·프로필: 서버가 ID를 만들고 값을 검사하므로 바로 보내고 기다림 (자주 쓰지 않음)

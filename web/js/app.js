@@ -5,7 +5,7 @@ import { localDateString, addDays } from './calc.js';
 import { $, $$, openSheet, toast } from './ui.js';
 import * as store from './store.js';
 import {
-  renderToday, bindToday, renderRecords, bindRecords, currentRecordsDate, prepareRecords,
+  renderToday, bindToday, renderRecords, bindRecords, currentRecordsDate, prepareRecords, resetRecords,
   renderCoach, renderGoal, bindGoal,
 } from './views.js';
 import {
@@ -27,10 +27,24 @@ let hiddenAt = 0;
 function render() {
   if (!store.state.ready) return;
   const v = VIEWS[current];
-  v.render(v.el());
+  const el = v.el();
+  // 입력 중인 칸은 다시 그려도 쓰던 내용과 커서를 지킴 (메모·체중 등)
+  const a = document.activeElement;
+  const keep = a && a.id && el.contains(a) && /^(TEXTAREA|INPUT)$/.test(a.tagName)
+    ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
+  v.render(el);
+  if (keep) {
+    const b = document.getElementById(keep.id);
+    if (b) {
+      b.value = keep.value;
+      b.focus();
+      try { b.setSelectionRange(keep.start, keep.end); } catch (e) { /* 날짜·숫자 칸 */ }
+    }
+  }
 }
 
 function show(name) {
+  if (name === 'records' && current !== 'records') resetRecords();
   current = name;
   $$('.view').forEach((el) => { el.hidden = el.id !== `view-${name}`; });
   $$('.tabbar [data-tab]').forEach((b) => {
