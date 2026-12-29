@@ -478,9 +478,12 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .day-sum .ds-head h3 { font-size: 0.95rem; margin: 0; }
 .day-sum .ds-head .link { font-size: 0.8rem; }
 .day-sum .ds-row { display: grid; gap: 4px 12px; padding: 3px 0; }
-.day-sum .ds-row.two { grid-template-columns: 1fr 1fr; }
-.day-sum .ds-row.three { grid-template-columns: repeat(3, 1fr); }
+.day-sum .ds-row.two { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.day-sum .ds-pair { display: flex; gap: 8px; white-space: nowrap; }
+.day-sum .ds-m .k { font-size: 0.8rem; }
+.day-sum .ds-m { white-space: nowrap; }
 .day-sum .ds-cell { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.day-sum .ds-row.two > .ds-cell:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .day-sum .k { color: var(--muted); margin-right: 2px; }
 .day-sum .v { font-variant-numeric: tabular-nums; font-weight: 600; }
 .day-sum .empty { margin: 2px 0; }

@@ -395,12 +395,14 @@ function daySummary(date, plan, weightDays, inbodyDays) {
     const s = sumNutrients(day.meals);
     const g = store.goalOn(date);
     const goalKcal = g ? toNum(g['목표_kcal']) : null;
-    kcalText = `${sv(s['칼로리_kcal'])}${goalKcal ? ` / ${fmt(goalKcal)}` : ''} kcal`;
+    kcalText = `${sv(s['칼로리_kcal'])}${goalKcal ? ` / ${fmt(goalKcal)}` : ''}`;
     macros = [['탄수화물', s['탄수화물_g']], ['단백질', s['단백질_g']], ['지방', s['지방_g']]];
   }
-  if (weightText || kcalText) rows.push(`<div class="ds-row two">${cell('체중', weightText)}${cell('칼로리', kcalText)}</div>`);
+  if (weightText || kcalText) rows.push(`<div class="ds-row two">${cell('체중', weightText)}${cell('kcal', kcalText)}</div>`);
   if (macros) {
-    rows.push(`<div class="ds-row three">${macros.map(([k, v]) => `<div class="ds-cell"><span class="k">${k}</span> <span class="v">${sv(v)}g</span></div>`).join('')}</div>`);
+    // 지방이 오른쪽 칸(칼로리·생리)과 같은 세로줄에 오도록 왼쪽 칸에 탄수화물·단백질을 둠
+    const m = macros.map(([k, v]) => `<span class="ds-m"><span class="k">${k}</span> <span class="v">${sv(v)}g</span></span>`);
+    rows.push(`<div class="ds-row two"><div class="ds-cell ds-pair">${m[0]}${m[1]}</div><div class="ds-cell">${m[2]}</div></div>`);
   }
 
   let exText = '';
