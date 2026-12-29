@@ -4,7 +4,7 @@ const path = require('path');
 const assert = require('assert');
 const { createGasEnv } = require('./gas_mock');
 
-const CODE = [path.join(__dirname, '..', 'apps-script', 'Code.gs')];
+const CODE = [path.join(__dirname, '..', 'apps-script', 'Code.gs'), path.join(__dirname, '..', 'apps-script', 'ai.gs')];
 const PW = 'test-pw-가짜';
 const BODY = '내 상황';
 const props = { APP_PASSWORD: PW, SHEET_ID: 'fake-id' };
@@ -337,6 +337,112 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
   const env = fresh();
   t('PERIOD_SHEET_ID가 없으면 period는 null', () => {
     assert.strictEqual(env.call('load', { from: '2026-12-30', to: '2026-12-30', today: '2026-12-30' }).period, null);
+  });
+}
+
+// ---------------------------------------------------------------- 3단계: 사진·글 식단 분석 (가짜 AI·DB 응답)
+{
+  const { makeFetch } = require('./fake_ai');
+  const { createGasEnv: make } = require('./gas_mock');
+  const P = { ...props };
+  const env = make(CODE, P);
+  env.call = (action, payload = {}) => env.post({ ...payload, action, password: PW });
+  env.ctx.setupSheets();
+  const IMG = Buffer.from('가짜 사진').toString('base64');
+
+  t('AI 키가 없으면 ai_not_configured, 사진·말 둘 다 없으면 거부', () => {
+    env.setFetch(makeFetch());
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).error, 'ai_not_configured');
+    P.GEMINI_API_KEY = 'fake-key';
+    assert.strictEqual(env.call('analyzeMeal', {}).error, 'invalid_meal_input');
+  });
+  t('DB 키 없이: 음식명·분량은 AI, 영양값은 AI 추정(100g당)', () => {
+    const r = env.call('analyzeMeal', { image: IMG, mime: 'image/jpeg', note: '' });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.dbReady, false);
+    assert.deepStrictEqual(r.items.map((x) => x.name), ['쌀밥', '김치찌개', '콩나물무침']);
+    assert.strictEqual(r.items[0].source, 'AI추정');
+    assert.strictEqual(r.items[0].per100['칼로리_kcal'], 150);
+    assert.strictEqual(r.items[0].per100['당류_g'], '', '모르는 값은 0이 아니라 빈칸');
+    const sent = JSON.parse(env.fetchLog[env.fetchLog.length - 1].opts.payload);
+    assert.strictEqual(sent.contents[0].parts[1].inline_data.data, IMG, '사진은 AI에만 보냄');
+    assert.strictEqual(env.fetchLog[env.fetchLog.length - 1].opts.headers['x-goog-api-key'], 'fake-key');
+  });
+  t('DB 키가 있으면 식약처 DB 값을 100g당으로 환산해 씀, 없는 음식만 AI 추정', () => {
+    P.FOODDB_KEY = 'fake/db+key=';
+    const r = env.call('analyzeMeal', { image: IMG, note: '' });
+    assert.strictEqual(r.dbReady, true);
+    const [rice, stew, sprout] = r.items;
+    assert.strictEqual(rice.source, '식약처DB');
+    assert.strictEqual(rice.per100['칼로리_kcal'], 143);
+    assert.strictEqual(rice.per100['당류_g'], '', 'DB에 없는 값은 빈칸');
+    assert.strictEqual(stew.dbName, '찌개_김치찌개');
+    assert.strictEqual(stew.per100['칼로리_kcal'], 55, '기준량 200g → 100g당');
+    assert.strictEqual(stew.per100['나트륨_mg'], 600);
+    assert.strictEqual(sprout.source, 'AI추정');
+    const dbUrl = env.fetchLog.find((x) => x.url.indexOf('apis.data.go.kr') >= 0).url;
+    assert.ok(dbUrl.indexOf('serviceKey=fake%2Fdb%2Bkey%3D') >= 0, '인증키는 URL 인코딩');
+    assert.ok(dbUrl.indexOf('type=json') >= 0);
+  });
+  t('설명 적용: 두 숟가락 → 40g, 안 먹은 콩나물은 eaten=false(영양값 없음)', () => {
+    const r = env.call('analyzeMeal', { image: IMG, note: '밥은 두 숟가락만 먹었고 콩나물은 안 먹었어!' });
+    assert.strictEqual(r.items[0].grams, 40);
+    assert.strictEqual(r.items[0].conversion, '밥 두 숟가락 → 40g');
+    assert.strictEqual(r.items[2].eaten, false);
+    assert.strictEqual(r.items[2].per100, undefined);
+  });
+  t('이어서 고치기: 이전 카드를 함께 보내면 전체 목록을 다시 받음', () => {
+    const previous = [{ name: '쌀밥', grams: 40, eaten: true }, { name: '김치찌개', grams: 200, eaten: true }, { name: '콩나물무침', grams: 50, eaten: false }];
+    const r = env.call('analyzeMeal', { note: '아, 찌개도 반만 먹었어', previous });
+    assert.strictEqual(r.items[1].grams, 100);
+    assert.strictEqual(r.items[2].eaten, false);
+    const text = JSON.parse(env.fetchLog[env.fetchLog.length - 1].opts.payload).contents[0].parts[0].text;
+    assert.ok(text.indexOf('현재 확인 카드') === 0);
+  });
+  t('DB 조회 결과는 캐시함 (같은 음식 두 번째는 DB를 부르지 않음)', () => {
+    const before = env.fetchLog.filter((x) => x.url.indexOf('data.go.kr') >= 0).length;
+    env.call('analyzeMeal', { note: '김치찌개랑 밥' });
+    const after = env.fetchLog.filter((x) => x.url.indexOf('data.go.kr') >= 0).length;
+    assert.strictEqual(after - before, 0, '찾은 음식·못 찾은 음식 모두 캐시함');
+  });
+  t('JSON 형식이 틀리면 1회만 다시 요청, 두 번 틀리면 ai_bad_json', () => {
+    env.setFetch(makeFetch({ badJsonTimes: 1 }));
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).ok, true);
+    env.setFetch(makeFetch({ badJsonTimes: 2 }));
+    const n = env.fetchLog.length;
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).error, 'ai_bad_json');
+    assert.strictEqual(env.fetchLog.filter((x, i) => i >= n && x.url.indexOf('generativelanguage') >= 0).length, 2);
+  });
+  t('AI 429는 ai_busy, DB 오류는 AI 추정으로 넘어감', () => {
+    env.setFetch(makeFetch({ aiStatus: 429 }));
+    assert.strictEqual(env.call('analyzeMeal', { note: '라면' }).error, 'ai_busy');
+    env.setFetch(makeFetch({ dbOff: true }));
+    Object.keys(env.cacheStore).forEach((k) => delete env.cacheStore[k]);
+    const r = env.call('analyzeMeal', { note: '김치찌개' });
+    assert.strictEqual(r.ok, true);
+    assert.ok(r.items.every((x) => !x.eaten || x.source === 'AI추정'));
+  });
+  t('하루 호출 한도: 넘으면 ai_limit, 날짜가 바뀌면 다시 셈', () => {
+    env.setFetch(makeFetch());
+    P.AI_DAILY_LIMIT = '2';
+    P.AI_USAGE = '';
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).ok, true);
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).ok, true);
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).error, 'ai_limit');
+    P.AI_USAGE = JSON.stringify({ date: '2000-01-01', count: 99 });
+    assert.strictEqual(env.call('analyzeMeal', { note: '김치찌개' }).ok, true);
+    delete P.AI_DAILY_LIMIT;
+  });
+  t('분석은 시트에 쓰지 않음, 비밀번호 틀리면 거부', () => {
+    assert.strictEqual(env.sheets['식단'].rows.length, 1, '머리글만 있음');
+    assert.strictEqual(env.post({ action: 'analyzeMeal', note: '김치찌개', password: 'x' }).error, 'unauthorized');
+  });
+  t('aiCheck: AI·DB 키 동작과 DB 응답 필드 확인', () => {
+    const r = env.call('aiCheck', { name: '쌀밥' });
+    assert.strictEqual(r.ai, 'ok');
+    assert.strictEqual(r.fooddb, 'ok');
+    assert.strictEqual(r.sample.per100['칼로리_kcal'], 143);
+    assert.deepStrictEqual(r.missingFields, []);
   });
 }
 

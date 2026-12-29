@@ -1,0 +1,63 @@
+// 가짜 Gemini·식약처 DB 응답. 테스트와 로컬 모의 서버에서만 씀. 실제 API를 부르지 않음.
+// 음식 이름과 값은 지어낸 연습용 데이터임.
+'use strict';
+
+// 가짜 식약처 DB: 100g당 값. 기준량을 일부러 다르게 둬서 환산을 시험함
+const FAKE_DB = {
+  쌀밥: { FOOD_NM_KR: '쌀밥', FOOD_CD: 'F-1', DB_CLASS_NM: '품목대표', SERVING_SIZE: '100g', AMT_NUM1: '143', AMT_NUM3: '2.5', AMT_NUM4: '0.3', AMT_NUM6: '31.7', AMT_NUM7: '', AMT_NUM8: '0.3', AMT_NUM13: '2' },
+  김치찌개: { FOOD_NM_KR: '찌개_김치찌개', FOOD_CD: 'F-2', DB_CLASS_NM: '품목대표', SERVING_SIZE: '200g', AMT_NUM1: '110', AMT_NUM3: '8', AMT_NUM4: '6', AMT_NUM6: '6', AMT_NUM7: '2', AMT_NUM8: '2', AMT_NUM13: '1200' },
+  배추김치: { FOOD_NM_KR: '배추김치', FOOD_CD: 'F-3', DB_CLASS_NM: '품목대표', SERVING_SIZE: '100g', AMT_NUM1: '19', AMT_NUM3: '1.5', AMT_NUM4: '0.5', AMT_NUM6: '3.5', AMT_NUM7: '1', AMT_NUM8: '2.5', AMT_NUM13: '600' },
+};
+
+/** 사용자의 말에 따라 바뀌는 가짜 분석 결과 */
+function fakeMeal(note, previous) {
+  const items = [
+    { name: '쌀밥', searchName: '쌀밥', grams: 210, gramsMin: 180, gramsMax: 240, eaten: true, conversion: '',
+      est: { kcal: 150, carb: 33, protein: 2.6, fat: 0.3, sugar: null, sodium: 3, fiber: 0.3 } },
+    { name: '김치찌개', searchName: '김치찌개', grams: 200, gramsMin: 150, gramsMax: 250, eaten: true, conversion: '',
+      est: { kcal: 60, carb: 3, protein: 4, fat: 3, sugar: 1, sodium: 600, fiber: 1 } },
+    { name: '콩나물무침', searchName: '콩나물무침', grams: 50, gramsMin: 30, gramsMax: 70, eaten: true, conversion: '',
+      est: { kcal: 60, carb: 5, protein: 4, fat: 3, sugar: null, sodium: 500, fiber: null } },
+  ];
+  let question = '';
+  const n = note || '';
+  if (/두 숟가락/.test(n)) { items[0].grams = 40; items[0].gramsMin = 40; items[0].gramsMax = 40; items[0].conversion = '밥 두 숟가락 → 40g'; }
+  if (/콩나물.*안 먹/.test(n)) items[2].eaten = false;
+  if (/국.*반|찌개.*반/.test(n)) { items[1].grams = 100; items[1].conversion = '찌개 반 → 100g'; }
+  if (/소스/.test(n) === false && /음료/.test(n)) question = '음료는 어떤 걸 얼마나 마셨는지 알려 줄래요?';
+  if (previous && previous.length && !/두 숟가락/.test(n)) {
+    // 이어서 고칠 때: 이전 카드의 분량을 유지
+    previous.forEach((p) => { const it = items.find((x) => x.name === p.name); if (it && p.grams && !/반/.test(n)) it.grams = p.grams; if (it && p.eaten === false) it.eaten = false; });
+  }
+  return { items, question };
+}
+
+/** UrlFetchApp 가짜 처리기. opts.badJsonTimes 만큼 형식이 틀린 응답을 먼저 줌 */
+function makeFetch({ badJsonTimes = 0, dbOff = false, aiStatus = 200 } = {}) {
+  let bad = badJsonTimes;
+  return (url, opts) => {
+    if (url.indexOf('generativelanguage.googleapis.com') >= 0) {
+      if (aiStatus !== 200) return { code: aiStatus, body: '{"error":{}}' };
+      const req = JSON.parse(opts.payload);
+      const text = req.contents[0].parts[0].text;
+      let out;
+      if (/"ok": true/.test(text)) out = { ok: true };
+      else {
+        const prevMatch = text.match(/previous\):\n(.*)\n/);
+        const note = (text.match(/사용자의 말: (.*)$/) || [])[1] || '';
+        out = fakeMeal(note.indexOf('(없음') === 0 ? '' : note, prevMatch ? JSON.parse(prevMatch[1]) : null);
+      }
+      if (bad > 0) { bad--; return { body: { candidates: [{ content: { parts: [{ text: '이건 JSON이 아님' }] } }] } }; }
+      return { body: { candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] } };
+    }
+    if (url.indexOf('apis.data.go.kr') >= 0) {
+      if (dbOff) return { code: 500, body: 'error' };
+      const name = decodeURIComponent((url.match(/FOOD_NM_KR=([^&]*)/) || [])[1] || '');
+      const hit = FAKE_DB[name];
+      return { body: { header: { resultCode: '00' }, body: { totalCount: hit ? 1 : 0, items: hit ? [hit] : [] } } };
+    }
+    throw new Error('예상 밖 주소: ' + url);
+  };
+}
+
+module.exports = { makeFetch, FAKE_DB };

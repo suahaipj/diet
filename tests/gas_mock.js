@@ -87,10 +87,20 @@ function createGasEnv(codePaths, props) {
   }
 
   const cacheStore = {};
+  const fetchLog = [];
+  let fetchHandler = () => { throw new Error('UrlFetchApp: 가짜 응답이 정해지지 않음'); };
   const ctx = {
     console: { log() {}, error: console.error },
     SpreadsheetApp: { openById: (id) => { if (id === props.SHEET_ID) return ss; if (others[id]) return others[id]; throw new Error('bad id'); } },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = String(v); } }) },
+    // 바깥 요청(AI·식약처 DB)은 테스트가 setFetch로 정한 가짜 응답만 돌려줌. 실제 네트워크에 나가지 않음
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        fetchLog.push({ url, opts });
+        const r = fetchHandler(url, opts || {});
+        return { getResponseCode: () => r.code || 200, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) };
+      },
+    },
     CacheService: { getScriptCache: () => ({ get: (k) => cacheStore[k] || null, put: (k, v) => (cacheStore[k] = v) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Utilities: {
@@ -117,7 +127,8 @@ function createGasEnv(codePaths, props) {
     postData: { contents: typeof obj === 'string' ? obj : JSON.stringify(obj) },
   }).body);
 
-  return { ctx, sheets, cacheStore, post, addSpreadsheet };
+  const setFetch = (fn) => { fetchHandler = fn; };
+  return { ctx, sheets, cacheStore, post, addSpreadsheet, setFetch, fetchLog };
 }
 
 module.exports = { createGasEnv };

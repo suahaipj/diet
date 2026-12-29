@@ -4,6 +4,10 @@
  * 스크립트 속성(프로젝트 설정 > 스크립트 속성)에서 읽는 값:
  *   APP_PASSWORD : 앱 비밀번호
  *   SHEET_ID     : 기록용 구글 시트 ID
+ *   PERIOD_SHEET_ID : (선택) 생리 트래커 시트 ID, 읽기만 함
+ *   GEMINI_API_KEY, GEMINI_MODEL : (3단계) AI 키·모델. ai.gs에서 읽음
+ *   FOODDB_KEY   : (3단계) 공공데이터포털 식품영양성분DB 인증키(Decoding 키)
+ *   AI_DAILY_LIMIT : (선택) 하루 AI 호출 한도, 기본 50
  * 이 값들은 코드와 저장소에 넣지 않음.
  *
  * AI 호출은 ai.gs에만 둠. 나머지 중계 코드는 붙여넣기 편하도록 이 파일 하나에 둠.
@@ -116,12 +120,203 @@ function handleRequest_(e) {
       return withLock_(() => saveMemo_(req.date, req.memo));
     case 'saveGoal':
       return withLock_(() => saveGoal_(req.goal, req.today));
+    case 'analyzeMeal':
+      return analyzeMeal_(req);
+    case 'aiCheck':
+      return aiCheck_(req.name);
     case 'uploadTest':
       // 단축어 공유 시험용. 받은 이미지(base64) 크기만 돌려주고 저장하지 않음.
       return { ok: true, receivedChars: typeof req.image === 'string' ? req.image.length : 0 };
     default:
       return { ok: false, error: 'unknown_action' };
   }
+}
+
+// ---------------------------------------------------------------------------
+// 사진·글 식단 분석 (3단계)
+// ---------------------------------------------------------------------------
+
+const AI_DAILY_LIMIT_DEFAULT = 50;      // 제안값. 주소가 새어도 호출이 무한히 늘지 않게 함
+const MAX_IMAGE_CHARS = 8 * 1024 * 1024; // base64 길이 (화면에서 줄여 보내므로 보통 수백 KB)
+const FOODDB_URL = 'https://apis.data.go.kr/1471000/FoodNtrCpntDbInfo03/getFoodNtrCpntDbInq03';
+// 식약처 식품영양성분DB 응답 필드 (공개 사용 예 기준. 실제 키로 aiCheck에서 확인함)
+const FOODDB_FIELDS = {
+  '칼로리_kcal': 'AMT_NUM1', '단백질_g': 'AMT_NUM3', '지방_g': 'AMT_NUM4', '탄수화물_g': 'AMT_NUM6',
+  '당류_g': 'AMT_NUM7', '식이섬유_g': 'AMT_NUM8', '나트륨_mg': 'AMT_NUM13',
+};
+// AI 100g당 추정값 이름 → 시트 컬럼
+const EST_FIELDS = {
+  '칼로리_kcal': 'kcal', '탄수화물_g': 'carb', '단백질_g': 'protein', '지방_g': 'fat',
+  '당류_g': 'sugar', '나트륨_mg': 'sodium', '식이섬유_g': 'fiber',
+};
+
+/**
+ * 사진(선택)·말(선택)·현재 확인 카드(선택)로 음식 목록과 100g당 영양값을 돌려줌. 시트에는 쓰지 않음.
+ * 저장은 화면에서 사용자가 확인 카드의 '저장'을 누를 때 saveRecords로 함.
+ */
+function analyzeMeal_(req) {
+  const image = typeof req.image === 'string' && req.image ? req.image : '';
+  const note = cleanText_(typeof req.note === 'string' ? req.note.trim() : '');
+  const previous = Array.isArray(req.previous) ? req.previous.slice(0, 30).map(slimItem_) : [];
+  if (!image && !note) fail_('invalid_meal_input', '사진이나 설명이 필요함');
+  if (image.length > MAX_IMAGE_CHARS) fail_('invalid_meal_input', '사진이 너무 큼');
+  const mime = /^image\/(jpeg|png|webp)$/.test(req.mime) ? req.mime : 'image/jpeg';
+
+  useAiQuota_();
+  const ai = aiAnalyzeMeal_({ image: image, mime: mime, note: note, previous: previous });
+
+  const items = ai.items.slice(0, 30).map((it) => {
+    const name = String(it.name || '').slice(0, 100);
+    const grams = posNum_(it.grams);
+    const item = {
+      name: name,
+      searchName: String(it.searchName || name).slice(0, 100),
+      grams: grams,
+      gramsMin: posNum_(it.gramsMin) || grams,
+      gramsMax: posNum_(it.gramsMax) || grams,
+      eaten: it.eaten !== false,
+      conversion: String(it.conversion || '').slice(0, 200),
+    };
+    if (!item.eaten) return item;
+    const db = foodDbLookup_(item.searchName);
+    if (db) {
+      item.source = '식약처DB';
+      item.dbName = db.name;
+      item.per100 = db.per100;
+    } else {
+      item.source = 'AI추정';
+      item.per100 = {};
+      Object.keys(EST_FIELDS).forEach((k) => {
+        const v = it.est ? it.est[EST_FIELDS[k]] : null;
+        item.per100[k] = v === null || v === undefined || !isFinite(Number(v)) || Number(v) < 0 ? '' : Number(v);
+      });
+    }
+    return item;
+  });
+  return { ok: true, items: items, question: String(ai.question || '').slice(0, 300), dbReady: !!foodDbKey_() };
+}
+
+function slimItem_(it) {
+  it = it && typeof it === 'object' ? it : {};
+  return { name: String(it.name || '').slice(0, 100), grams: posNum_(it.grams), eaten: it.eaten !== false };
+}
+
+function posNum_(v) {
+  const n = Number(v);
+  return isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : '';
+}
+
+/** 하루 AI 호출 한도. 시트 시간대 기준 날짜가 바뀌면 0부터 셈 */
+function useAiQuota_() {
+  const props = PropertiesService.getScriptProperties();
+  const limit = parseInt(props.getProperty('AI_DAILY_LIMIT'), 10) || AI_DAILY_LIMIT_DEFAULT;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) fail_('busy');
+  try {
+    const today = todayInSheetTz_();
+    let usage = {};
+    try { usage = JSON.parse(props.getProperty('AI_USAGE') || '{}'); } catch (e) { usage = {}; }
+    const count = usage.date === today ? usage.count || 0 : 0;
+    if (count >= limit) fail_('ai_limit', '오늘 ' + limit + '회');
+    props.setProperty('AI_USAGE', JSON.stringify({ date: today, count: count + 1 }));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function foodDbKey_() {
+  return PropertiesService.getScriptProperties().getProperty('FOODDB_KEY') || '';
+}
+
+/**
+ * 식약처 식품영양성분DB에서 음식명으로 찾아 100g당 값으로 바꿈. 못 찾거나 오류면 null.
+ * 기준량(SERVING_SIZE, 예: 100g)이 100이 아니면 100g당으로 환산함. 값이 없는 항목은 빈칸.
+ */
+function foodDbLookup_(name) {
+  const key = foodDbKey_();
+  name = String(name || '').trim();
+  if (!key || !name) return null;
+  const cache = CacheService.getScriptCache();
+  const ck = 'fdb:' + name;
+  const hit = cache.get(ck);
+  if (hit) return hit === 'none' ? null : JSON.parse(hit);
+  let list;
+  try {
+    list = foodDbFetch_(key, name, 20);
+  } catch (e) {
+    console.error('식약처 DB 조회 실패: ' + e);
+    return null;
+  }
+  const best = pickFoodDbItem_(list, name);
+  const out = best ? foodDbToPer100_(best) : null;
+  cache.put(ck, out ? JSON.stringify(out) : 'none', 21600);
+  return out;
+}
+
+function foodDbFetch_(key, name, rows) {
+  const url = FOODDB_URL + '?serviceKey=' + encodeURIComponent(key) + '&type=json&pageNo=1&numOfRows=' + rows +
+    '&FOOD_NM_KR=' + encodeURIComponent(name);
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('HTTP ' + res.getResponseCode());
+  const data = JSON.parse(res.getContentText());
+  const body = data.body || (data.response && data.response.body) || {};
+  let items = body.items;
+  if (items && !Array.isArray(items)) items = items.item;
+  if (items && !Array.isArray(items)) items = [items];
+  return items || [];
+}
+
+/** 이름이 똑같은 것 → 품목대표 → 이름으로 시작하는 것 → 첫 번째 */
+function pickFoodDbItem_(list, name) {
+  if (!list.length) return null;
+  const nm = (x) => String(x.FOOD_NM_KR || '').replace(/\s/g, '');
+  const want = name.replace(/\s/g, '');
+  const rep = (x) => String(x.DB_CLASS_NM || '').indexOf('대표') >= 0;
+  const exact = list.filter((x) => nm(x) === want || nm(x).split('_').pop() === want);
+  if (exact.length) return exact.find(rep) || exact[0];
+  const starts = list.filter((x) => nm(x).indexOf(want) === 0 || nm(x).split('_').pop().indexOf(want) === 0);
+  if (starts.length) return starts.find(rep) || starts[0];
+  return list.find(rep) || list[0];
+}
+
+function foodDbToPer100_(x) {
+  const basis = parseFloat(String(x.SERVING_SIZE || x.NUTRI_AMOUNT_SERVING || '100').replace(/[^0-9.]/g, '')) || 100;
+  const per100 = {};
+  Object.keys(FOODDB_FIELDS).forEach((k) => {
+    const raw = x[FOODDB_FIELDS[k]];
+    const n = raw === null || raw === undefined || String(raw).trim() === '' ? NaN : Number(String(raw).replace(/,/g, ''));
+    per100[k] = isFinite(n) && n >= 0 ? Math.round((n * 100 / basis) * 100) / 100 : '';
+  });
+  return { name: String(x.FOOD_NM_KR || ''), code: String(x.FOOD_CD || ''), per100: per100 };
+}
+
+/** 설정 점검: AI 키·모델과 식약처 DB 키가 동작하는지, DB 응답 필드가 예상과 같은지 확인함 */
+function aiCheck_(name) {
+  const out = { ok: true, model: geminiModel_() };
+  try {
+    useAiQuota_();
+    out.ai = aiPing_().ok ? 'ok' : 'bad_response';
+  } catch (e) {
+    out.ai = e.userError ? e.userError + (e.detail ? ' (' + e.detail + ')' : '') : 'error';
+  }
+  const key = foodDbKey_();
+  if (!key) {
+    out.fooddb = 'FOODDB_KEY 없음';
+  } else {
+    try {
+      const list = foodDbFetch_(key, String(name || '김치찌개').slice(0, 50), 3);
+      const first = list[0];
+      out.fooddb = list.length ? 'ok' : '결과 없음';
+      if (first) {
+        out.sample = { name: first.FOOD_NM_KR, basis: first.SERVING_SIZE, per100: foodDbToPer100_(first).per100 };
+        out.missingFields = Object.keys(FOODDB_FIELDS).filter((k) => !(FOODDB_FIELDS[k] in first)).concat(
+          'SERVING_SIZE' in first ? [] : ['SERVING_SIZE']);
+      }
+    } catch (e) {
+      out.fooddb = '오류: ' + String(e.message || e).slice(0, 100);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
