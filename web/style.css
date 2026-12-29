@@ -473,7 +473,14 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 /* 캘린더에서 고른 날 + 아래 요약 블럭 */
 .cal-cell.sel { box-shadow: inset 0 0 0 1.5px var(--text); border-radius: 10px; }
 .cal-cell.sel.per-predicted { box-shadow: inset 0 0 0 1.5px var(--text); }
-.day-sum .sum-list { margin: 0; display: grid; gap: 6px; }
-.day-sum .sum-list div { display: grid; grid-template-columns: 52px 1fr; gap: 8px; align-items: baseline; }
-.day-sum dt { color: var(--muted); font-size: 0.8rem; }
-.day-sum dd { margin: 0; overflow-wrap: anywhere; }
+.day-sum { font-size: 0.85rem; }
+.day-sum .ds-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+.day-sum .ds-head h3 { font-size: 0.95rem; margin: 0; }
+.day-sum .ds-head .link { font-size: 0.8rem; }
+.day-sum .ds-row { display: grid; gap: 4px 12px; padding: 3px 0; }
+.day-sum .ds-row.two { grid-template-columns: 1fr 1fr; }
+.day-sum .ds-row.three { grid-template-columns: repeat(3, 1fr); }
+.day-sum .ds-cell { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.day-sum .k { color: var(--muted); margin-right: 2px; }
+.day-sum .v { font-variant-numeric: tabular-nums; font-weight: 600; }
+.day-sum .empty { margin: 2px 0; }
