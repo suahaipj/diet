@@ -522,6 +522,7 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .mc-por-unit { color: var(--muted); font-size: 0.8rem; }
 .mc-g input { width: 64px; }
 .mc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mc-foot > span { flex: 1; }
 .mc-input { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); background: var(--bg); padding: 8px 0 calc(env(safe-area-inset-bottom) + 12px); margin-bottom: calc(-20px - env(safe-area-inset-bottom)); display: grid; gap: 6px; }
 .mc-row { display: flex; align-items: flex-end; gap: 6px; }
 .mc-row textarea { flex: 1; min-width: 0; resize: none; min-height: 40px; max-height: 120px; font: inherit; }

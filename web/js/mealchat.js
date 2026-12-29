@@ -138,7 +138,9 @@ export function openMealChat({ date } = {}) {
       const card = chat.card;
       // 새 사진이면 새 카드. 저장 안 한 카드가 있으면 묻고 버림
       if (photo && card && !card.saved && card.items.length && !confirm('저장하지 않은 확인 카드가 있음. 버리고 새 사진을 분석할까요?')) return;
-      const followUp = !photo && card;
+      // 저장을 마친 카드는 닫힌 것으로 봄: 다음 말은 새 식사. 고치려면 카드의 '이 카드 고치기'를 누름
+      const closedSaved = !!(card && card.saved && !card.dirty && !card.reopen);
+      const followUp = !photo && card && !closedSaved;
       const msgId = 'm' + Date.now();
       if (photo) photoUrls.set(msgId, photo.preview);
       chat.messages.push({ id: msgId, role: 'me', text: note, photo: !!photo });
@@ -164,6 +166,7 @@ export function openMealChat({ date } = {}) {
         const ai = [];
         // 다른 때 먹은 새 식사: 이전 카드는 닫고 새 카드를 만듦 (이전 카드의 기록을 덮어쓰지 않게)
         const asNew = !followUp || r.newMeal;
+        if (closedSaved) ai.push(`이전 카드(${cardLabel(card)})는 저장된 채로 둠`);
         if (followUp && r.newMeal) {
           if (!card.saved && card.items.some((x) => x.eaten)) {
             if (confirm('이전 카드를 아직 저장하지 않았음. 먼저 저장할까요? (취소하면 이전 카드는 버림)')) {
@@ -186,6 +189,14 @@ export function openMealChat({ date } = {}) {
 
     sheet.addEventListener('click', async (e) => {
       if (e.target.closest('[data-unphoto]')) { pendingPhoto = null; drawPhoto(); return; }
+      if (e.target.closest('[data-reopen]')) {
+        chat.card.reopen = true;
+        chat.messages.push({ role: 'ai', text: '이 카드에서 고칠 내용을 말해 주셈. 예: "우유는 안 마셨어"' });
+        saveChat();
+        draw();
+        ta.focus();
+        return;
+      }
       if (e.target.closest('[data-newmeal]')) {
         const c = chat.card;
         if (c && !c.saved && c.items.some((x) => x.eaten) && !confirm('저장하지 않은 카드가 있음. 버리고 새 식사를 기록할까요?')) return;
@@ -227,7 +238,7 @@ export function openMealChat({ date } = {}) {
         btn.disabled = false;
         if (res.ok) {
           toast(res.count ? `식단 ${res.count}개 ${res.updated ? '고침' : '저장함'}` : '저장할 음식이 없음');
-          chat.messages.push({ role: 'ai', text: res.count ? `${res.count}개 기록함. 더 고칠 게 있으면 이어서 말해 주셈` : '먹은 음식이 없어 저장하지 않음' });
+          chat.messages.push({ role: 'ai', text: res.count ? `${res.count}개 기록함. 고칠 게 있으면 '이 카드 고치기'를 누르고 말해 주셈. 그냥 보내면 새 식사로 기록함` : '먹은 음식이 없어 저장하지 않음' });
         } else toast(errorText(res), 'error');
         saveChat(); draw();
       }
@@ -340,6 +351,7 @@ async function saveCard(card) {
   card.savedIds = [...keep];
   card.saved = true;
   card.dirty = false;
+  card.reopen = false;
   return { ok: true, count: eaten.length, updated };
 }
 
@@ -386,6 +398,7 @@ function renderCard(card) {
       ${skipped.length ? `<p class="hint">뺀 음식: ${esc(skipped.map((x) => x.name).join(', '))}</p>` : ''}
       <div class="mc-foot">
         <span>합계 <strong>${fmt(k.sum)}</strong> kcal${k.missing ? ` <small class="muted">(값 없음 ${k.missing}개)</small>` : ''}</span>
+        ${card.saved && !card.dirty && !card.reopen ? '<button type="button" class="link" data-reopen>이 카드 고치기</button>' : ''}
         <button type="button" class="btn primary small" data-save ${card.saved && !card.dirty ? 'disabled' : ''}>${card.saved ? (card.dirty ? '고친 내용 저장' : '저장됨') : '저장'}</button>
       </div>
       <p class="hint">'추정'은 AI가 어림한 값이라 실제와 다를 수 있음. 모르는 값은 빈칸으로 저장함</p>
