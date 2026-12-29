@@ -1,0 +1,415 @@
+// 탭 화면 4개: 오늘, 기록, 코치, 목표.
+import {
+  NUTRIENTS, MEALS, sumNutrients, totalMinutes, ingredientTotals, toNum,
+  daysBetween, addDays, localDateString, localTimeString,
+} from './calc.js';
+import { esc, fmt, dateLabel, shortDate, toast, busy } from './ui.js';
+import * as store from './store.js';
+import { errorText } from './api.js';
+import {
+  openMealForm, openExerciseForm, openSupplementManager, openGoalForm, openWeightForm,
+} from './forms.js';
+
+// 탄·단·지·당류 고정색. 강조색(청록)과 겹치지 않게 함. 색 이름은 style.css 변수
+const MACROS = [
+  { key: '탄수화물_g', name: '탄수화물', color: 'var(--c-carb)' },
+  { key: '단백질_g', name: '단백질', color: 'var(--c-protein)' },
+  { key: '지방_g', name: '지방', color: 'var(--c-fat)' },
+  { key: '당류_g', name: '당류', color: 'var(--c-sugar)' },
+];
+
+// 합계 표시: 값이 하나도 없고 빈칸만 있으면 '—' (모르는 값을 0으로 보이지 않게 함)
+const sv = (v, digits = 0) => (v.missing && !v.known ? '—' : fmt(v.sum, digits));
+
+const pct = (a, b) => (b ? Math.max(0, Math.min(100, (a / b) * 100)) : 0);
+
+// ---------------------------------------------------------------- 오늘
+
+function coachLine(d, goal) {
+  if (!goal) return '목표를 먼저 정해 볼까요?';
+  const ex = d.exercises[d.exercises.length - 1];
+  if (ex) return `오늘 ${ex['종목']} 멋졌어요!`;
+  const meal = d.meals[d.meals.length - 1];
+  if (meal) return `${meal['끼니'] || '식사'} 기록 잘했어요!`;
+  return '오늘도 편하게 기록해 봐요.';
+}
+
+function exerciseDetail(e) {
+  const parts = [];
+  if (toNum(e['세트']) !== null || toNum(e['횟수']) !== null) {
+    parts.push([e['세트'] !== '' && e['세트'] != null ? `${fmt(e['세트'])}세트` : '', e['횟수'] !== '' && e['횟수'] != null ? `${fmt(e['횟수'])}회` : ''].filter(Boolean).join(' × '));
+  }
+  if (toNum(e['무게_kg']) !== null) parts.push(`${fmt(e['무게_kg'], 1)}kg`);
+  if (toNum(e['시간_분']) !== null) parts.push(`${fmt(e['시간_분'])}분`);
+  if (toNum(e['거리_km']) !== null) parts.push(`${fmt(e['거리_km'], 2)}km`);
+  return parts.join(' · ');
+}
+
+function kcalRing(eaten, goal) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  const p = pct(eaten, goal) / 100;
+  return `<svg class="ring" viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
+    <circle cx="32" cy="32" r="${r}" class="ring-fg" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>
+  </svg>`;
+}
+
+function macroRow(m, s, target) {
+  const v = s[m.key];
+  const t = toNum(target);
+  const over = t && v.sum > t;
+  return `<div class="macro">
+    <div class="macro-head">
+      <span class="dot" style="background:${m.color}" aria-hidden="true"></span>
+      <span class="macro-name">${m.name}</span>
+      <span class="macro-val">${sv(v)}<small>/${t ? fmt(t) : '—'}g</small></span>
+    </div>
+    <div class="bar" role="img" aria-label="${m.name} ${fmt(v.sum)} / ${t ? fmt(t) : '목표 없음'} g">
+      <span style="width:${pct(v.sum, t)}%;background:${m.color}"></span>
+    </div>
+    ${over ? `<small class="muted">${fmt(v.sum - t)}g 넘음</small>` : ''}
+    ${v.missing ? `<small class="muted">빈칸 ${v.missing}개 제외</small>` : ''}
+  </div>`;
+}
+
+export function renderToday(el) {
+  const st = store.state;
+  const today = localDateString();
+  const d = store.day(today);
+  const goal = store.activeGoal();
+  const s = sumNutrients(d.meals);
+  const eaten = s['칼로리_kcal'].sum;
+  const goalKcal = goal ? toNum(goal['목표_kcal']) : null;
+  const left = goalKcal !== null ? goalKcal - eaten : null;
+
+  const activeProducts = st.products.filter((p) => p.active);
+  const taken = new Map(d.suppLogs.map((r) => [r['제품ID'], r]));
+  const totals = ingredientTotals(st.products.filter((p) => taken.has(p.id))
+    .map((p) => ({ product: p, qty: toNum(taken.get(p.id)['수량']) })));
+  const lw = store.latestWeight();
+  const todayW = st.weights.find((w) => w.date === today);
+
+  el.innerHTML = `
+    <header class="top">
+      <span class="chip">${esc(dateLabel(today))}</span>
+    </header>
+
+    <div class="coach">
+      <div class="coach-avatar glass" aria-hidden="true">🙂</div>
+      <p class="bubble">${esc(coachLine(d, goal))}</p>
+    </div>
+
+    ${goal ? `
+    <section class="card kcal-card" aria-label="칼로리">
+      <div>
+        <h3 class="label">남은 칼로리</h3>
+        <p class="big">${left >= 0 ? fmt(left) : fmt(-left)}<small> kcal${left < 0 ? ' 넘음' : ''}</small></p>
+        <p class="muted">목표 ${fmt(goalKcal)} · 먹음 ${sv(s['칼로리_kcal'])}${s['칼로리_kcal'].missing ? ` <small>(빈칸 ${s['칼로리_kcal'].missing}개)</small>` : ''}</p>
+      </div>
+      ${kcalRing(eaten, goalKcal)}
+    </section>
+    <section class="card" aria-label="영양소">
+      ${MACROS.map((m) => macroRow(m, s, goal[m.key])).join('')}
+    </section>` : `
+    <section class="card empty-card">
+      <p>목표를 정하면 남은 칼로리와 탄·단·지·당류 목표가 나옴</p>
+      <button type="button" class="btn primary" data-act="goal">목표 설정하기</button>
+    </section>`}
+
+    <section class="card" aria-label="오늘 운동">
+      <div class="card-head">
+        <h3>오늘 운동${totalMinutes(d.exercises) ? ` <span class="muted">${fmt(totalMinutes(d.exercises))}분</span>` : ''}</h3>
+      </div>
+      ${d.exercises.length ? `<ul class="list compact">${d.exercises.map((e) => `
+        <li><button type="button" class="list-btn" data-edit-ex="${esc(e['기록ID'])}">
+          <span>${esc(e['종목'])} <small class="muted">${esc(exerciseDetail(e))}</small></span></button></li>`).join('')}</ul>`
+        : '<p class="empty">오늘 운동 기록 없음</p>'}
+      <div class="card-foot"><button type="button" class="btn small" data-act="exercise">+ 운동 추가</button></div>
+    </section>
+
+    <section class="card" aria-label="영양제">
+      <div class="card-head">
+        <h3>영양제</h3>
+        <button type="button" class="link" data-act="supps">관리</button>
+      </div>
+      ${activeProducts.length ? `<ul class="checks">${activeProducts.map((p) => `
+        <li><button type="button" class="check-row ${taken.has(p.id) ? 'on' : ''}" data-supp="${esc(p.id)}" aria-pressed="${taken.has(p.id)}">
+          <span class="box" aria-hidden="true">${taken.has(p.id) ? '✓' : ''}</span>
+          <span>${esc(p.name)} <small class="muted">${esc(p.dose || '')}</small></span>
+        </button></li>`).join('')}</ul>`
+        : '<p class="empty">등록한 영양제 없음</p>'}
+      ${totals.length ? `<details class="totals"><summary>오늘 성분 합계</summary>
+        <ul>${totals.map((x) => `<li><span>${esc(x.name)}${x.products.length > 1 ? ' <span class="tag">여러 제품</span>' : ''}</span>
+          <span>${fmt(x.total, 2)} ${esc(x.unit)}${x.unknown ? ' + 빈칸' : ''}</span></li>`).join('')}</ul></details>` : ''}
+    </section>
+
+    <section class="card weight-card" aria-label="오늘 체중">
+      <form data-weight class="inline-form">
+        <label for="w-today">오늘 체중</label>
+        <input id="w-today" name="weight" type="number" inputmode="decimal" step="0.1" min="20" max="300"
+          value="${todayW ? esc(todayW.weight) : ''}" placeholder="${lw ? esc(lw.weight) : ''}">
+        <span>kg</span>
+        <button type="submit" class="btn small">저장</button>
+      </form>
+    </section>`;
+}
+
+export function bindToday(el) {
+  el.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const a = act.dataset.act;
+      if (a === 'goal') openGoalForm();
+      if (a === 'exercise') openExerciseForm({ date: localDateString() });
+      if (a === 'supps') openSupplementManager();
+    }
+    const ex = e.target.closest('[data-edit-ex]');
+    if (ex) {
+      const rec = store.day(localDateString()).exercises.find((x) => x['기록ID'] === ex.dataset.editEx);
+      if (rec) openExerciseForm({ existing: rec });
+    }
+    const sp = e.target.closest('[data-supp]');
+    if (sp) {
+      const today = localDateString();
+      const log = store.day(today).suppLogs.find((r) => r['제품ID'] === sp.dataset.supp);
+      const r = await busy(sp, () => (log
+        ? store.deleteRecord('영양제기록', log['기록ID'])
+        : store.saveRecord('영양제기록', {
+          '기록ID': store.newId('S'), '일시': `${today} ${localTimeString()}`, '제품ID': sp.dataset.supp, '수량': 1,
+        })));
+      if (!r.ok) toast(errorText(r), 'error');
+    }
+  });
+  el.addEventListener('submit', async (e) => {
+    if (!e.target.matches('[data-weight]')) return;
+    e.preventDefault();
+    const v = e.target.elements.weight.value;
+    if (!v) { toast('체중을 입력', 'error'); return; }
+    const r = await busy(e.submitter, () => store.addWeight(localDateString(), Number(v)));
+    if (r.ok) toast(`${r.weight}kg ${r.updated ? '고침' : '저장함'}`); else toast(errorText(r), 'error');
+  });
+}
+
+// ---------------------------------------------------------------- 기록
+
+let recordsDate = null;
+
+export function renderRecords(el) {
+  if (!recordsDate) recordsDate = localDateString();
+  const date = recordsDate;
+  const loaded = store.state.loaded.has(date);
+  const d = store.day(date);
+  const s = sumNutrients(d.meals);
+  const isToday = date === localDateString();
+  const products = new Map(store.state.products.map((p) => [p.id, p]));
+
+  const mealsBy = MEALS.map((m) => ({ m, items: d.meals.filter((x) => (x['끼니'] || '간식') === m) }))
+    .concat([{ m: '기타', items: d.meals.filter((x) => x['끼니'] && !MEALS.includes(x['끼니'])) }])
+    .filter((g) => g.items.length);
+
+  el.innerHTML = `
+    <header class="date-nav">
+      <button type="button" class="icon-btn" data-day="-1" aria-label="전날">‹</button>
+      <input type="date" value="${esc(date)}" data-pick aria-label="날짜 선택">
+      <button type="button" class="icon-btn" data-day="1" aria-label="다음날" ${isToday ? 'disabled' : ''}>›</button>
+    </header>
+    <h2 class="page-title">${esc(dateLabel(date))}</h2>
+    ${!loaded ? '<p class="empty">불러오는 중…</p>' : `
+    <section class="card">
+      <p class="sum-line">${sv(s['칼로리_kcal'])} kcal
+        ${MACROS.map((m) => `<span><span class="dot" style="background:${m.color}"></span>${m.name.slice(0, 1)} ${sv(s[m.key])}g</span>`).join('')}</p>
+      <p class="muted small">나트륨 ${sv(s['나트륨_mg'])}mg · 식이섬유 ${sv(s['식이섬유_g'], 1)}g
+        ${d.meals.some((m) => NUTRIENTS.some((n) => m[n.key] === '' || m[n.key] == null)) ? ' · 빈칸은 합계에서 뺌' : ''}</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>식단</h3><button type="button" class="btn small" data-add="meal">+ 추가</button></div>
+      ${mealsBy.length ? mealsBy.map((g) => `
+        <h4 class="sub">${esc(g.m)}</h4>
+        <ul class="list compact">${g.items.map((x) => `
+          <li><button type="button" class="list-btn" data-meal="${esc(x['기록ID'])}">
+            <span>${esc(x['음식명'])} <small class="muted">${x['분량_g'] !== '' && x['분량_g'] != null ? fmt(x['분량_g']) + 'g · ' : ''}${esc(x['일시'].slice(11))}${x['값출처'] && x['값출처'] !== '직접입력' ? ' · ' + esc(x['값출처']) : ''}</small></span>
+            <span>${fmt(x['칼로리_kcal'])} <small>kcal</small></span></button></li>`).join('')}</ul>`).join('')
+        : '<p class="empty">식단 기록 없음</p>'}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>운동</h3><button type="button" class="btn small" data-add="exercise">+ 추가</button></div>
+      ${d.exercises.length ? `<ul class="list compact">${d.exercises.map((x) => `
+        <li><button type="button" class="list-btn" data-ex="${esc(x['기록ID'])}">
+          <span>${esc(x['종목'])}${x['부위'] ? ` <span class="tag">${esc(x['부위'])}</span>` : ''} <small class="muted">${esc(exerciseDetail(x))}</small></span>
+          <small class="muted">${esc(x['일시'].slice(11))}</small></button></li>`).join('')}</ul>`
+        : '<p class="empty">운동 기록 없음</p>'}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>영양제</h3></div>
+      ${d.suppLogs.length ? `<ul class="list compact">${d.suppLogs.map((x) => {
+        const p = products.get(x['제품ID']);
+        return `<li class="list-row"><span>✓ ${esc(p ? p.name : '삭제된 제품')} <small class="muted">× ${fmt(x['수량'])}</small></span>
+          <small class="muted">${esc(x['일시'].slice(11))}</small></li>`;
+      }).join('')}</ul>` : '<p class="empty">영양제 기록 없음</p>'}
+      ${isToday ? '' : '<p class="hint">영양제 체크는 오늘 화면에서 함</p>'}
+    </section>`}`;
+}
+
+export function bindRecords(el, rerender) {
+  const go = async (date) => {
+    if (date > localDateString()) return;
+    recordsDate = date;
+    rerender();
+    if (!store.state.loaded.has(date)) {
+      const r = await store.ensureDay(date);
+      if (!r.ok) toast(errorText(r), 'error');
+      rerender();
+    }
+  };
+  el.addEventListener('click', (e) => {
+    const nav = e.target.closest('[data-day]');
+    if (nav) go(addDays(recordsDate, Number(nav.dataset.day)));
+    const add = e.target.closest('[data-add]');
+    if (add) {
+      if (add.dataset.add === 'meal') openMealForm({ date: recordsDate });
+      if (add.dataset.add === 'exercise') openExerciseForm({ date: recordsDate });
+    }
+    const m = e.target.closest('[data-meal]');
+    if (m) openMealForm({ existing: store.day(recordsDate).meals.find((x) => x['기록ID'] === m.dataset.meal) });
+    const x = e.target.closest('[data-ex]');
+    if (x) openExerciseForm({ existing: store.day(recordsDate).exercises.find((r) => r['기록ID'] === x.dataset.ex) });
+  });
+  el.addEventListener('change', (e) => {
+    if (e.target.matches('[data-pick]') && e.target.value) go(e.target.value);
+  });
+}
+
+export function currentRecordsDate() {
+  return recordsDate || localDateString();
+}
+
+// ---------------------------------------------------------------- 코치
+
+export function renderCoach(el) {
+  el.innerHTML = `
+    <h2 class="page-title">코치</h2>
+    <section class="card empty-card">
+      <p>코치 채팅은 5단계에서 만듦.<br>지금은 오늘·기록 화면에서 직접 기록함</p>
+    </section>`;
+}
+
+// ---------------------------------------------------------------- 목표
+
+function weightChart(weights, goal) {
+  const W = 320;
+  const H = 150;
+  const pad = { l: 34, r: 10, t: 10, b: 22 };
+  let from;
+  let to;
+  if (goal) {
+    from = goal['시작일'];
+    to = goal['종료일'];
+  } else {
+    to = localDateString();
+    from = addDays(to, -60);
+  }
+  const pts = weights.filter((w) => w.date >= from && w.date <= to && w.weight !== null);
+  const ys = pts.map((p) => p.weight);
+  if (goal) ys.push(toNum(goal['시작체중_kg']), toNum(goal['목표체중_kg']));
+  const clean = ys.filter((y) => y !== null);
+  if (!clean.length) return '<p class="empty">체중 기록 없음</p>';
+  const yMin = Math.floor(Math.min(...clean) - 0.5);
+  const yMax = Math.ceil(Math.max(...clean) + 0.5);
+  const span = Math.max(1, daysBetween(from, to));
+  const x = (d) => pad.l + (daysBetween(from, d) / span) * (W - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - (v - yMin) / (yMax - yMin || 1)) * (H - pad.t - pad.b);
+  const line = pts.map((p) => `${x(p.date).toFixed(1)},${y(p.weight).toFixed(1)}`).join(' ');
+  const plan = goal && toNum(goal['시작체중_kg']) !== null && toNum(goal['목표체중_kg']) !== null
+    ? `<line x1="${x(from)}" y1="${y(goal['시작체중_kg'])}" x2="${x(to)}" y2="${y(goal['목표체중_kg'])}" class="plan"/>` : '';
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="체중 추세 ${pts.length}개 기록">
+    <text x="4" y="${y(yMax) + 4}" class="axis">${yMax}</text>
+    <text x="4" y="${y(yMin) + 4}" class="axis">${yMin}</text>
+    <line x1="${pad.l}" y1="${H - pad.b}" x2="${W - pad.r}" y2="${H - pad.b}" class="base"/>
+    <text x="${pad.l}" y="${H - 6}" class="axis">${esc(shortDate(from))}</text>
+    <text x="${W - pad.r}" y="${H - 6}" class="axis" text-anchor="end">${esc(shortDate(to))}</text>
+    ${plan}
+    ${pts.length > 1 ? `<polyline points="${line}" class="line"/>` : ''}
+    ${pts.map((p) => `<circle cx="${x(p.date).toFixed(1)}" cy="${y(p.weight).toFixed(1)}" r="3" class="pt"><title>${esc(p.date)} ${esc(p.weight)}kg</title></circle>`).join('')}
+  </svg>
+  ${goal ? '<p class="muted small">점선: 시작 체중에서 목표 체중까지 계획선</p>' : '<p class="muted small">최근 60일</p>'}`;
+}
+
+export function renderGoal(el) {
+  const st = store.state;
+  const goal = store.activeGoal();
+  const today = localDateString();
+  const lw = store.latestWeight();
+  const past = st.goals.filter((g) => g['상태'] !== '진행')
+    .sort((a, b) => (a['시작일'] < b['시작일'] ? 1 : -1));
+
+  let goalCard;
+  if (goal) {
+    const total = Math.max(1, daysBetween(goal['시작일'], goal['종료일']));
+    const passed = Math.min(total, Math.max(0, daysBetween(goal['시작일'], today)));
+    const left = daysBetween(today, goal['종료일']);
+    goalCard = `<section class="card">
+      <div class="card-head"><h3>진행 중 목표</h3><span class="tag">D-${left}</span></div>
+      <p class="muted">${esc(goal['시작일'])} ~ ${esc(goal['종료일'])} · ${passed}/${total}일</p>
+      <div class="bar"><span style="width:${pct(passed, total)}%;background:var(--accent)"></span></div>
+      <dl class="kv three">
+        <div><dt>시작</dt><dd>${fmt(goal['시작체중_kg'], 1)}kg</dd></div>
+        <div><dt>현재</dt><dd>${lw ? fmt(lw.weight, 1) + 'kg' : '—'}</dd></div>
+        <div><dt>목표</dt><dd>${fmt(goal['목표체중_kg'], 1)}kg</dd></div>
+      </dl>
+      <p class="sum-line">하루 ${fmt(goal['목표_kcal'])} kcal
+        ${MACROS.map((m) => `<span><span class="dot" style="background:${m.color}"></span>${m.name.slice(0, 1)} ${fmt(goal[m.key])}g</span>`).join('')}</p>
+      <div class="card-foot">
+        <button type="button" class="btn small" data-act="weight">체중 기록</button>
+        <button type="button" class="btn small" data-act="edit-goal">목표 수정</button>
+      </div>
+    </section>`;
+  } else {
+    goalCard = `<section class="card empty-card">
+      <p>진행 중인 목표가 없음</p>
+      <button type="button" class="btn primary" data-act="new-goal">새 목표 설정</button>
+    </section>`;
+  }
+
+  el.innerHTML = `
+    <h2 class="page-title">목표</h2>
+    ${goalCard}
+    <section class="card">
+      <div class="card-head"><h3>체중 추세</h3>${goal ? '' : '<button type="button" class="btn small" data-act="weight">체중 기록</button>'}</div>
+      ${weightChart(st.weights, goal)}
+    </section>
+    <section class="card">
+      <h3>지난 목표</h3>
+      ${past.length ? `<ul class="list compact">${past.map((g) => {
+        const s = st.summaries[g['목표ID']] || {};
+        return `<li class="list-row col">
+          <span><span class="tag ${g['상태'] === '완료' ? '' : 'muted-tag'}">${esc(g['상태'])}</span>
+            ${esc(g['시작일'])} ~ ${esc(g['종료일'])}</span>
+          <small class="muted">${fmt(g['시작체중_kg'], 1)} → 목표 ${fmt(g['목표체중_kg'], 1)}kg
+            · 실제 ${s.actualWeight != null ? fmt(s.actualWeight, 1) + 'kg' : '—'} · 기록 ${fmt(s.recordDays)}일 · ${fmt(g['목표_kcal'])}kcal</small>
+        </li>`;
+      }).join('')}</ul>` : '<p class="empty">지난 목표 없음</p>'}
+    </section>
+    <section class="card">
+      <h3>설정</h3>
+      <ul class="list compact">
+        <li><button type="button" class="list-btn" data-act="supps"><span>영양제 관리</span><span aria-hidden="true">›</span></button></li>
+        <li><button type="button" class="list-btn" data-act="settings"><span>연결 설정</span><span aria-hidden="true">›</span></button></li>
+      </ul>
+    </section>`;
+}
+
+export function bindGoal(el, { openSettings }) {
+  el.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]');
+    if (!act) return;
+    const a = act.dataset.act;
+    if (a === 'new-goal' || a === 'edit-goal') openGoalForm();
+    if (a === 'weight') openWeightForm();
+    if (a === 'supps') openSupplementManager();
+    if (a === 'settings') openSettings();
+  });
+}

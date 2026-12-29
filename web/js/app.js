@@ -1,0 +1,128 @@
+// 시작점: 연결 확인, 데이터 불러오기, 탭 전환, 기록(+) 버튼.
+import { loadSettings } from './api.js';
+import { errorText } from './api.js';
+import { localDateString, addDays } from './calc.js';
+import { $, $$, openSheet, toast } from './ui.js';
+import * as store from './store.js';
+import {
+  renderToday, bindToday, renderRecords, bindRecords, currentRecordsDate,
+  renderCoach, renderGoal, bindGoal,
+} from './views.js';
+import {
+  openMealForm, openExerciseForm, openWeightForm, openGoalForm,
+  settingsFormHtml, bindSettingsForm, openSettingsSheet,
+} from './forms.js';
+
+const VIEWS = {
+  today: { el: () => $('#view-today'), render: renderToday },
+  records: { el: () => $('#view-records'), render: renderRecords },
+  coach: { el: () => $('#view-coach'), render: renderCoach },
+  goal: { el: () => $('#view-goal'), render: renderGoal },
+};
+
+let current = 'today';
+let loadedDay = null;
+let hiddenAt = 0;
+
+function render() {
+  if (!store.state.ready) return;
+  const v = VIEWS[current];
+  v.render(v.el());
+}
+
+function show(name) {
+  current = name;
+  $$('.view').forEach((el) => { el.hidden = el.id !== `view-${name}`; });
+  $$('.tabbar [data-tab]').forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  render();
+  window.scrollTo(0, 0);
+}
+
+async function loadAll() {
+  const today = localDateString();
+  $('#loading').hidden = false;
+  const r = await store.load(addDays(today, -6), today);
+  $('#loading').hidden = true;
+  if (!r.ok) {
+    $('#load-error').hidden = false;
+    $('#load-error-text').textContent = errorText(r);
+    return;
+  }
+  $('#load-error').hidden = true;
+  loadedDay = today;
+
+  // 완료 기준: 종료일이 지난 목표는 서버가 닫고, 결과 요약과 새 목표 설정을 바로 엶
+  if (store.state.closedGoalIds.length) {
+    const ids = store.state.closedGoalIds;
+    const closed = store.state.goals.find((g) => g['목표ID'] === ids[ids.length - 1]);
+    if (closed) openGoalForm({ closedGoal: closed });
+  } else if (!store.state.goals.length) {
+    openGoalForm(); // 첫 실행
+  }
+}
+
+function startApp() {
+  $('#onboarding').hidden = true;
+  $('#app').hidden = false;
+  show(current);
+  loadAll();
+}
+
+function openAddMenu() {
+  openSheet('기록하기', `<div class="add-grid">
+      <button type="button" class="add-btn" data-add="meal"><span aria-hidden="true">🍚</span>식단</button>
+      <button type="button" class="add-btn" data-add="exercise"><span aria-hidden="true">🏃</span>운동</button>
+      <button type="button" class="add-btn" data-add="weight"><span aria-hidden="true">⚖️</span>체중</button>
+      <button type="button" class="add-btn" data-add="supps"><span aria-hidden="true">💊</span>영양제 체크</button>
+    </div>
+    <p class="hint">사진·채팅 기록은 3단계에서 추가됨</p>`, (sheet, close) => {
+    sheet.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-add]');
+      if (!b) return;
+      close();
+      const date = current === 'records' ? currentRecordsDate() : localDateString();
+      if (b.dataset.add === 'meal') openMealForm({ date });
+      if (b.dataset.add === 'exercise') openExerciseForm({ date });
+      if (b.dataset.add === 'weight') openWeightForm(date);
+      if (b.dataset.add === 'supps') show('today');
+    });
+  });
+}
+
+function init() {
+  store.onChange(render);
+  bindToday($('#view-today'));
+  bindRecords($('#view-records'), render);
+  bindGoal($('#view-goal'), { openSettings: () => openSettingsSheet(loadAll) });
+
+  $('.tabbar').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-tab]');
+    if (t) show(t.dataset.tab);
+    if (e.target.closest('[data-add-menu]')) openAddMenu();
+  });
+  $('#retry').addEventListener('click', loadAll);
+  $('#open-settings').addEventListener('click', () => openSettingsSheet(loadAll));
+
+  // 앱을 다시 열었을 때 날짜가 바뀌었거나 오래 지났으면 새로 불러옴 (시트에서 고친 값 반영)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (!loadSettings()) return;
+    if (loadedDay !== localDateString() || Date.now() - hiddenAt > 5 * 60 * 1000) loadAll();
+  });
+
+  if (loadSettings()) {
+    startApp();
+  } else {
+    const box = $('#onboarding');
+    box.hidden = false;
+    box.querySelector('.card').innerHTML = `<h2>연결 설정</h2>${settingsFormHtml()}`;
+    bindSettingsForm(box.querySelector('form'), () => setTimeout(startApp, 400));
+  }
+}
+
+window.addEventListener('error', (e) => toast('화면 오류: ' + e.message, 'error'));
+init();

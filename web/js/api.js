@@ -1,0 +1,81 @@
+// Apps Script 호출. 주소와 비밀번호는 이 기기의 localStorage에만 보관함.
+
+const STORE_KEY = 'diet-app-settings';
+
+const ERROR_TEXT = {
+  unauthorized: '비밀번호가 틀림',
+  locked: '비밀번호를 여러 번 틀려 10분간 잠김',
+  server_not_configured: '스크립트 속성 APP_PASSWORD가 설정되지 않음',
+  invalid_date: '날짜 형식이 맞지 않음',
+  invalid_weight: '체중은 20~300kg 사이 숫자여야 함',
+  invalid_number: '숫자 칸에 맞지 않는 값이 있음',
+  invalid_records: '필수 칸이 비어 있음',
+  invalid_goal: '목표 값이 맞지 않음',
+  invalid_product: '제품 정보가 맞지 않음',
+  invalid_profile: '프로필 값이 맞지 않음',
+  invalid_range: '조회 기간이 맞지 않음',
+  missing_column: '시트의 컬럼 이름이 다름',
+  busy: '서버가 바쁨. 잠시 후 다시 시도',
+  bad_request: '요청 형식 오류',
+  unknown_action: '서버 코드가 옛 버전임. Apps Script를 새 버전으로 배포',
+  server_error: '서버 오류 (Apps Script 실행 기록 확인)',
+  network: '연결 실패. 인터넷 연결을 확인',
+  bad_response: '응답을 읽지 못함. 웹앱 주소와 접근 권한 확인',
+  no_settings: '연결 설정을 먼저 저장',
+};
+
+export function errorText(r) {
+  const code = typeof r === 'string' ? r : r && r.error;
+  const base = ERROR_TEXT[code] || '오류: ' + code;
+  return r && r.detail ? `${base} (${r.detail})` : base;
+}
+
+export function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    return s && s.url && s.password ? s : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function saveSettings(url, password) {
+  localStorage.setItem(STORE_KEY, JSON.stringify({ url, password }));
+}
+
+export function clearSettings() {
+  localStorage.removeItem(STORE_KEY);
+}
+
+export function isValidUrl(s) {
+  try {
+    const u = new URL(s);
+    // 로컬 점검용 모의 서버만 http 허용
+    return u.protocol === 'https:' ||
+      (u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname));
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Content-Type을 text/plain으로 보내 CORS 사전 요청(preflight)을 피함. */
+export async function callApi(action, payload = {}, settings = loadSettings()) {
+  if (!settings) return { ok: false, error: 'no_settings' };
+  let res;
+  try {
+    res = await fetch(settings.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...payload, action, password: settings.password }),
+      redirect: 'follow',
+      cache: 'no-store',
+    });
+  } catch (e) {
+    return { ok: false, error: 'network' };
+  }
+  try {
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: 'bad_response' };
+  }
+}

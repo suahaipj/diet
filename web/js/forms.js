@@ -1,0 +1,470 @@
+// 직접 입력 양식: 식단, 운동, 영양제 제품, 목표(+프로필), 연결 설정.
+// 직접 입력은 저장 버튼을 누르면 바로 저장함 (저장 전 확인은 사진·채팅 기록에만 적용).
+import {
+  MEALS, NUTRIENTS, ACTIVITY_LEVELS, mealForTime, localTimeString, localDateString,
+  addDays, computeGoal, toNum,
+} from './calc.js';
+import { esc, openSheet, toast, formValues, busy, fmt, $ } from './ui.js';
+import * as store from './store.js';
+import { callApi, errorText, loadSettings, saveSettings, clearSettings, isValidUrl } from './api.js';
+
+export const BODY_PARTS = ['가슴', '등', '어깨', '팔', '하체', '코어', '전신', '유산소', '기타'];
+const SUPP_TIMES = ['아침', '점심', '저녁', '자기 전', '아무 때나'];
+
+const numOrBlank = (v) => (v === '' || v === undefined || v === null ? '' : Number(v));
+const val = (v) => (v === null || v === undefined ? '' : esc(v));
+
+function numField(name, label, value, opts = {}) {
+  return `<label class="field">${esc(label)}
+    <input name="${esc(name)}" type="number" inputmode="decimal" step="any" min="0"
+      value="${val(value)}" ${opts.placeholder ? `placeholder="${esc(opts.placeholder)}"` : ''}></label>`;
+}
+
+function dateTimeFields(date, time) {
+  return `<div class="row2">
+    <label class="field">날짜<input name="_date" type="date" required value="${esc(date)}"></label>
+    <label class="field">시간<input name="_time" type="time" required value="${esc(time)}"></label>
+  </div>`;
+}
+
+function splitDateTime(existing, date) {
+  if (existing && existing['일시']) return [existing['일시'].slice(0, 10), existing['일시'].slice(11, 16)];
+  return [date || localDateString(), localTimeString()];
+}
+
+function actions(existing) {
+  return `<div class="form-actions">
+    ${existing ? '<button type="button" class="btn danger" data-delete>삭제</button>' : ''}
+    <button type="submit" class="btn primary">저장</button>
+  </div>`;
+}
+
+async function confirmDelete(btn, fn, close) {
+  if (!confirm('이 기록을 지울까요? 시트에서도 지워짐')) return;
+  const r = await busy(btn, fn);
+  if (r.ok) { toast('지움'); close(); } else toast(errorText(r), 'error');
+}
+
+// ---------------------------------------------------------------- 식단
+
+export function openMealForm({ date, existing } = {}) {
+  const [d, tm] = splitDateTime(existing, date);
+  const e = existing || {};
+  const meal = e['끼니'] || mealForTime(tm);
+  const body = `<form class="form" novalidate>
+    <label class="field">음식명<input name="음식명" required maxlength="100" value="${val(e['음식명'])}" placeholder="예: 김치찌개"></label>
+    <div class="seg" role="radiogroup" aria-label="끼니">
+      ${MEALS.map((m) => `<label><input type="radio" name="끼니" value="${m}" ${m === meal ? 'checked' : ''}><span>${m}</span></label>`).join('')}
+    </div>
+    ${dateTimeFields(d, tm)}
+    ${numField('분량_g', '분량 (g)', e['분량_g'])}
+    <p class="hint">모르는 값은 비워 두면 됨. 0으로 채우지 않음</p>
+    <div class="grid2">
+      ${NUTRIENTS.map((n) => numField(n.key, `${n.name} (${n.unit})`, e[n.key])).join('')}
+    </div>
+    <label class="field">메모<input name="사용자설명" maxlength="200" value="${val(e['사용자설명'])}"></label>
+    ${actions(existing)}
+  </form>`;
+  openSheet(existing ? '식단 수정' : '식단 추가', body, (sheet, close) => {
+    const form = $('form', sheet);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const v = formValues(form);
+      if (!v['음식명']) { toast('음식명을 입력', 'error'); return; }
+      const rec = {
+        '기록ID': e['기록ID'] || store.newId('M'),
+        '일시': `${v._date} ${v._time}`,
+        '끼니': v['끼니'] || meal,
+        '음식명': v['음식명'],
+        '분량_g': numOrBlank(v['분량_g']),
+        '입력방법': e['입력방법'] || '직접입력',
+        '값출처': e['값출처'] || '직접입력',
+        '출처링크': e['출처링크'] || '',
+        '수정여부': existing ? 'Y' : '',
+        '사용자설명': v['사용자설명'],
+        '사진링크': e['사진링크'] || '',
+      };
+      NUTRIENTS.forEach((n) => { rec[n.key] = numOrBlank(v[n.key]); });
+      const r = await busy(ev.submitter, () => store.saveRecord('식단', rec));
+      if (r.ok) { toast(existing ? '고침' : '저장함'); close(); } else toast(errorText(r), 'error');
+    });
+    const del = $('[data-delete]', sheet);
+    if (del) del.addEventListener('click', () => confirmDelete(del, () => store.deleteRecord('식단', e['기록ID']), close));
+  });
+}
+
+// ---------------------------------------------------------------- 운동
+
+export function openExerciseForm({ date, existing, preset } = {}) {
+  const [d, tm] = splitDateTime(existing, date);
+  const e = existing || preset || {};
+  const body = `<form class="form" novalidate>
+    <label class="field">종목<input name="종목" required maxlength="60" value="${val(e['종목'])}" placeholder="예: 스쿼트, 걷기"></label>
+    <label class="field">부위<select name="부위">
+      <option value="">선택 안 함</option>
+      ${BODY_PARTS.map((p) => `<option ${p === e['부위'] ? 'selected' : ''}>${p}</option>`).join('')}
+    </select></label>
+    ${dateTimeFields(d, tm)}
+    <p class="hint">근력은 세트·횟수·무게, 유산소는 시간·거리를 넣음</p>
+    <div class="grid3">
+      ${numField('세트', '세트', e['세트'])}
+      ${numField('횟수', '횟수', e['횟수'])}
+      ${numField('무게_kg', '무게 (kg)', e['무게_kg'])}
+    </div>
+    <div class="grid2">
+      ${numField('시간_분', '시간 (분)', e['시간_분'])}
+      ${numField('거리_km', '거리 (km)', e['거리_km'])}
+    </div>
+    <label class="field">메모<input name="메모" maxlength="200" value="${val(e['메모'])}"></label>
+    ${actions(existing)}
+  </form>`;
+  openSheet(existing ? '운동 수정' : '운동 추가', body, (sheet, close) => {
+    const form = $('form', sheet);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const v = formValues(form);
+      if (!v['종목']) { toast('종목을 입력', 'error'); return; }
+      const rec = {
+        '기록ID': (existing && existing['기록ID']) || store.newId('E'),
+        '일시': `${v._date} ${v._time}`,
+        '종목': v['종목'],
+        '부위': v['부위'],
+        '메모': v['메모'],
+      };
+      ['세트', '횟수', '무게_kg', '시간_분', '거리_km'].forEach((k) => { rec[k] = numOrBlank(v[k]); });
+      const r = await busy(ev.submitter, () => store.saveRecord('운동', rec));
+      if (r.ok) { toast(existing ? '고침' : '저장함'); close(); } else toast(errorText(r), 'error');
+    });
+    const del = $('[data-delete]', sheet);
+    if (del) del.addEventListener('click', () => confirmDelete(del, () => store.deleteRecord('운동', existing['기록ID']), close));
+  });
+}
+
+// ---------------------------------------------------------------- 영양제
+
+export function openSupplementManager() {
+  const list = store.state.products;
+  const body = `<div class="stack">
+    ${list.length ? `<ul class="list">${list.map((p) => `
+      <li><button type="button" class="list-btn" data-edit="${esc(p.id)}">
+        <span><b>${esc(p.name)}</b>${p.active ? '' : ' <small class="muted">(숨김)</small>'}<br>
+        <small class="muted">${esc(p.dose || '')}${p.time ? ' · ' + esc(p.time) : ''} · 성분 ${p.ingredients.length}개</small></span>
+        <span aria-hidden="true">›</span></button></li>`).join('')}</ul>`
+      : '<p class="empty">등록한 영양제 없음</p>'}
+    <button type="button" class="btn primary" data-new>+ 영양제 등록</button>
+  </div>`;
+  openSheet('영양제 관리', body, (sheet) => {
+    sheet.addEventListener('click', (e) => {
+      const ed = e.target.closest('[data-edit]');
+      if (ed) openProductForm(store.state.products.find((p) => p.id === ed.dataset.edit));
+      if (e.target.closest('[data-new]')) openProductForm(null);
+    });
+  });
+}
+
+function ingredientRow(ing = {}) {
+  return `<div class="ing-row">
+    <input name="성분" placeholder="성분 (예: 비타민C)" maxlength="40" value="${val(ing.name)}" aria-label="성분">
+    <input name="함량" type="number" inputmode="decimal" step="any" min="0" placeholder="함량" value="${val(ing.amount)}" aria-label="함량">
+    <input name="단위" placeholder="mg" maxlength="10" value="${val(ing.unit)}" aria-label="단위">
+    <button type="button" class="icon-btn" data-remove aria-label="이 성분 지우기">✕</button>
+  </div>`;
+}
+
+export function openProductForm(product) {
+  const p = product || { ingredients: [], active: true };
+  const body = `<form class="form" novalidate>
+    <label class="field">제품명<input name="제품명" required maxlength="80" value="${val(p.name)}"></label>
+    <div class="row2">
+      <label class="field">1회 분량<input name="1회분량" maxlength="30" placeholder="예: 1정" value="${val(p.dose)}"></label>
+      <label class="field">복용 시간<select name="복용시간">
+        ${SUPP_TIMES.map((t) => `<option ${t === p.time ? 'selected' : ''}>${t}</option>`).join('')}
+      </select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="사용여부" ${p.active ? 'checked' : ''}> 오늘 화면 체크 목록에 표시</label>
+    <fieldset class="ings"><legend>성분·함량 (1회 분량 기준)</legend>
+      <div data-ings>${(p.ingredients.length ? p.ingredients : [{}]).map(ingredientRow).join('')}</div>
+      <button type="button" class="btn small" data-add-ing>+ 성분 추가</button>
+    </fieldset>
+    ${actions(product)}
+  </form>`;
+  openSheet(product ? '영양제 수정' : '영양제 등록', body, (sheet, close) => {
+    const form = $('form', sheet);
+    const box = $('[data-ings]', sheet);
+    sheet.addEventListener('click', (e) => {
+      if (e.target.closest('[data-add-ing]')) box.insertAdjacentHTML('beforeend', ingredientRow());
+      const rm = e.target.closest('[data-remove]');
+      if (rm) rm.closest('.ing-row').remove();
+    });
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const name = form.elements['제품명'].value.trim();
+      if (!name) { toast('제품명을 입력', 'error'); return; }
+      const base = {
+        '제품명': name,
+        '1회분량': form.elements['1회분량'].value.trim(),
+        '복용시간': form.elements['복용시간'].value,
+        '사용여부': form.elements['사용여부'].checked ? 'Y' : 'N',
+      };
+      const rows = [...box.querySelectorAll('.ing-row')].map((row) => ({
+        ...base,
+        '성분': row.querySelector('[name=성분]').value.trim(),
+        '함량': numOrBlank(row.querySelector('[name=함량]').value.trim()),
+        '단위': row.querySelector('[name=단위]').value.trim(),
+      })).filter((r) => r['성분']);
+      const id = product ? product.id : store.newId('P');
+      const r = await busy(ev.submitter, () => store.saveProduct(id, rows.length ? rows : [{ ...base, '성분': '', '함량': '', '단위': '' }]));
+      if (r.ok) { toast('저장함'); close(); openSupplementManager(); } else toast(errorText(r), 'error');
+    });
+    const del = $('[data-delete]', sheet);
+    if (del) {
+      del.addEventListener('click', async () => {
+        if (!confirm('이 영양제를 목록에서 지울까요? 지난 복용 기록은 남음')) return;
+        const r = await busy(del, () => store.deleteProduct(product.id));
+        if (r.ok) { toast('지움'); close(); openSupplementManager(); } else toast(errorText(r), 'error');
+      });
+    }
+  });
+}
+
+// ---------------------------------------------------------------- 목표 (+프로필)
+
+/**
+ * 목표 설정 양식. closedGoal을 주면 맨 위에 지난 목표 결과 요약을 보여줌.
+ */
+export function openGoalForm({ closedGoal } = {}) {
+  const st = store.state;
+  const cur = store.activeGoal();
+  const prof = st.profile;
+  const lw = store.latestWeight();
+  const today = localDateString();
+  const startW = cur ? cur['시작체중_kg'] : (lw ? lw.weight : '');
+  const startD = cur ? cur['시작일'] : today;
+  const endD = cur ? cur['종료일'] : addDays(today, 84);
+
+  let summary = '';
+  if (closedGoal) {
+    const s = st.summaries[closedGoal['목표ID']] || {};
+    summary = `<div class="banner">
+      <b>지난 목표 기간이 끝났음</b>
+      <dl class="kv">
+        <div><dt>기간</dt><dd>${esc(closedGoal['시작일'])} ~ ${esc(closedGoal['종료일'])}</dd></div>
+        <div><dt>시작 체중</dt><dd>${fmt(closedGoal['시작체중_kg'], 1)} kg</dd></div>
+        <div><dt>목표 체중</dt><dd>${fmt(closedGoal['목표체중_kg'], 1)} kg</dd></div>
+        <div><dt>실제 체중</dt><dd>${s.actualWeight != null ? fmt(s.actualWeight, 1) + ' kg' : '기간 안 기록 없음'}</dd></div>
+        <div><dt>기록한 날</dt><dd>${fmt(s.recordDays)}일</dd></div>
+      </dl>
+      <p class="hint">새 목표를 아래에서 설정함</p>
+    </div>`;
+  }
+
+  const body = `<form class="form" novalidate>
+    ${summary}
+    <fieldset><legend>내 정보</legend>
+      <div class="seg" role="radiogroup" aria-label="성별">
+        ${['남', '여'].map((s) => `<label><input type="radio" name="성별" value="${s}" ${prof['성별'] === s ? 'checked' : ''}><span>${s}</span></label>`).join('')}
+      </div>
+      <div class="row2">
+        ${numField('키', '키 (cm)', prof['키'])}
+        <label class="field">태어난 해<input name="생년" type="number" inputmode="numeric" min="1920" max="2020" value="${val(prof['생년'])}" placeholder="예: 1995"></label>
+      </div>
+      <label class="field">활동량<select name="활동량">
+        <option value="">선택</option>
+        ${ACTIVITY_LEVELS.map((a) => `<option ${a.label === prof['활동량'] ? 'selected' : ''}>${esc(a.label)}</option>`).join('')}
+      </select></label>
+    </fieldset>
+    <fieldset><legend>기간과 체중</legend>
+      <div class="row2">
+        <label class="field">시작일<input name="시작일" type="date" required value="${esc(startD)}"></label>
+        <label class="field">종료일<input name="종료일" type="date" required value="${esc(endD)}"></label>
+      </div>
+      <div class="row2">
+        ${numField('시작체중_kg', '시작 체중 (kg)', startW)}
+        ${numField('목표체중_kg', '목표 체중 (kg)', cur ? cur['목표체중_kg'] : '')}
+      </div>
+    </fieldset>
+    <fieldset><legend>하루 목표 <small class="muted">자동 계산 · 직접 고칠 수 있음</small></legend>
+      <div data-calc class="calc-note"></div>
+      <div class="grid2">
+        ${numField('목표_kcal', '칼로리 (kcal)', cur ? cur['목표_kcal'] : '')}
+        ${numField('탄수화물_g', '탄수화물 (g)', cur ? cur['탄수화물_g'] : '')}
+        ${numField('단백질_g', '단백질 (g)', cur ? cur['단백질_g'] : '')}
+        ${numField('지방_g', '지방 (g)', cur ? cur['지방_g'] : '')}
+        ${numField('당류_g', '당류 (g)', cur ? cur['당류_g'] : '')}
+      </div>
+      <button type="button" class="btn small" data-recalc>계산값으로 되돌리기</button>
+    </fieldset>
+    ${cur ? '<p class="hint">저장하면 지금 목표는 \'변경됨\'으로 남고 새 목표가 진행됨</p>' : ''}
+    <div class="form-actions"><button type="submit" class="btn primary">목표 저장</button></div>
+  </form>`;
+
+  openSheet(cur ? '목표 수정' : '새 목표 설정', body, (sheet, close) => {
+    const form = $('form', sheet);
+    const note = $('[data-calc]', sheet);
+    const targetKeys = { '목표_kcal': 'kcal', '탄수화물_g': 'carbs', '단백질_g': 'protein', '지방_g': 'fat', '당류_g': 'sugar' };
+    // 사용자가 직접 고친 칸은 자동 계산으로 덮지 않음. 기존 목표 수정 시에는 처음엔 모두 고정
+    const edited = new Set(cur ? Object.keys(targetKeys) : []);
+    Object.keys(targetKeys).forEach((k) => {
+      form.elements[k].addEventListener('input', () => edited.add(k));
+    });
+
+    const profileFromForm = () => ({
+      '성별': (form.querySelector('[name=성별]:checked') || {}).value || '',
+      '키': form.elements['키'].value.trim(),
+      '생년': form.elements['생년'].value.trim(),
+      '활동량': form.elements['활동량'].value,
+    });
+
+    let lastKey = null;
+    function recalc(force) {
+      const input = {
+        profile: profileFromForm(),
+        startWeight: toNum(form.elements['시작체중_kg'].value),
+        targetWeight: toNum(form.elements['목표체중_kg'].value),
+        startDate: form.elements['시작일'].value,
+        endDate: form.elements['종료일'].value,
+      };
+      // 값이 그대로면 다시 그리지 않음 (입력칸을 벗어날 때 버튼이 바뀌어 클릭이 사라지는 것 방지)
+      const key = JSON.stringify(input);
+      if (!force && key === lastKey) return;
+      lastKey = key;
+      const g = computeGoal(input);
+      if (!g.ok) {
+        note.innerHTML = `<p class="hint">${g.error ? esc(g.error) : '계산에 필요한 값: ' + esc(g.missing.join(', '))}</p>`;
+        return;
+      }
+      if (force) edited.clear();
+      Object.entries(targetKeys).forEach(([k, gk]) => {
+        if (!edited.has(k)) form.elements[k].value = g[gk];
+      });
+      note.innerHTML = `
+        <p class="hint">기초대사량 ${fmt(g.bmr)} · 하루 소모 추정 ${fmt(g.tdee)} kcal · ${g.days}일
+          · 주당 ${(g.weeklyRate * 100).toFixed(1)}%</p>
+        ${g.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join('')}
+        ${g.suggestEndDate ? `<button type="button" class="btn small" data-extend="${esc(g.suggestEndDate)}">종료일을 ${esc(g.suggestEndDate)}로 바꾸기</button>` : ''}`;
+    }
+    form.addEventListener('input', (e) => { if (!targetKeys[e.target.name]) recalc(false); });
+    form.addEventListener('change', (e) => { if (!targetKeys[e.target.name]) recalc(false); });
+    sheet.addEventListener('click', (e) => {
+      const ext = e.target.closest('[data-extend]');
+      if (ext) { form.elements['종료일'].value = ext.dataset.extend; recalc(false); }
+      if (e.target.closest('[data-recalc]')) recalc(true);
+    });
+    recalc(false);
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const p = profileFromForm();
+      const goal = {
+        '시작일': form.elements['시작일'].value,
+        '종료일': form.elements['종료일'].value,
+        '시작체중_kg': numOrBlank(form.elements['시작체중_kg'].value),
+        '목표체중_kg': numOrBlank(form.elements['목표체중_kg'].value),
+      };
+      Object.keys(targetKeys).forEach((k) => { goal[k] = numOrBlank(form.elements[k].value); });
+      if (!goal['시작일'] || !goal['종료일'] || goal['종료일'] <= goal['시작일']) { toast('종료일은 시작일보다 뒤여야 함', 'error'); return; }
+      if (goal['종료일'] < localDateString()) { toast('종료일이 이미 지났음', 'error'); return; }
+      if (goal['시작체중_kg'] === '' || goal['목표체중_kg'] === '') { toast('시작·목표 체중을 입력', 'error'); return; }
+      if (goal['목표_kcal'] === '') { toast('하루 칼로리를 입력하거나 내 정보를 채움', 'error'); return; }
+      await busy(ev.submitter, async () => {
+        const changed = Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== (prof[k] || '')));
+        if (Object.keys(changed).length) {
+          const pr = await store.saveProfile(changed);
+          if (!pr.ok) { toast(errorText(pr), 'error'); return; }
+        }
+        const r = await store.saveGoal(goal);
+        if (r.ok) { toast('목표 저장함'); close(); } else toast(errorText(r), 'error');
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------- 체중
+
+export function openWeightForm(date) {
+  const d = date || localDateString();
+  const exists = store.state.weights.find((w) => w.date === d);
+  const body = `<form class="form" novalidate>
+    <label class="field">날짜<input name="date" type="date" required value="${esc(d)}"></label>
+    ${numField('weight', '체중 (kg)', exists ? exists.weight : '')}
+    <p class="hint">같은 날짜에 다시 넣으면 값을 고침</p>
+    <div class="form-actions"><button type="submit" class="btn primary">저장</button></div>
+  </form>`;
+  openSheet('체중 기록', body, (sheet, close) => {
+    const form = $('form', sheet);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const r = await busy(ev.submitter, () => store.addWeight(form.elements.date.value, Number(form.elements.weight.value)));
+      if (r.ok) { toast(`${r.weight}kg ${r.updated ? '고침' : '저장함'}`); close(); } else toast(errorText(r), 'error');
+    });
+  });
+}
+
+// ---------------------------------------------------------------- 연결 설정
+
+export function settingsFormHtml() {
+  const s = loadSettings();
+  return `<form class="form" data-settings novalidate>
+    <label class="field">Apps Script 웹앱 주소
+      <input type="url" name="url" placeholder="https://script.google.com/macros/s/.../exec"
+        autocomplete="off" autocapitalize="off" spellcheck="false" required value="${s ? esc(s.url) : ''}"></label>
+    <label class="field">비밀번호
+      <input type="password" name="password" autocomplete="current-password" required></label>
+    <p class="hint">주소와 비밀번호는 이 기기 브라우저에만 저장됨</p>
+    <div class="form-actions"><button type="submit" class="btn primary">저장하고 연결 확인</button></div>
+    <p class="status" data-status role="status" aria-live="polite"></p>
+    ${s ? `<div class="stack">
+      <button type="button" class="btn" data-ping>응답 시간 측정 (5회)</button>
+      <button type="button" class="btn danger" data-forget>이 기기에서 설정 지우기</button>
+    </div>` : ''}
+  </form>`;
+}
+
+export function bindSettingsForm(form, onConnected) {
+  const status = $('[data-status]', form);
+  const set = (t, k = '') => { status.textContent = t; status.className = `status ${k}`; };
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const url = form.elements.url.value.trim();
+    const password = form.elements.password.value;
+    if (!isValidUrl(url)) { set('https 주소를 입력', 'error'); return; }
+    set('연결 확인 중…');
+    const r = await busy(ev.submitter, () => callApi('ping', {}, { url, password }));
+    if (r.ok) {
+      saveSettings(url, password);
+      set('연결됨', 'ok');
+      onConnected();
+    } else {
+      set(errorText(r) + ' (저장하지 않음)', 'error');
+    }
+  });
+  form.addEventListener('click', async (e) => {
+    const ping = e.target.closest('[data-ping]');
+    if (ping) {
+      await busy(ping, async () => {
+        const times = [];
+        for (let i = 0; i < 5; i++) {
+          set(`측정 중… ${i + 1}/5`);
+          const t0 = performance.now();
+          const r = await callApi('ping');
+          if (!r.ok) { set(errorText(r), 'error'); return; }
+          times.push(Math.round(performance.now() - t0));
+        }
+        const s = [...times].sort((a, b) => a - b);
+        set(`각 회: ${times.join(', ')} ms\n최소 ${s[0]} · 중앙값 ${s[2]} · 최대 ${s[4]} ms`, 'ok');
+      });
+    }
+    if (e.target.closest('[data-forget]')) {
+      if (!confirm('이 기기에 저장된 주소와 비밀번호를 지울까요?')) return;
+      clearSettings();
+      location.reload();
+    }
+  });
+}
+
+export function openSettingsSheet(onConnected) {
+  openSheet('연결 설정', settingsFormHtml(), (sheet, close) => {
+    bindSettingsForm($('form', sheet), () => { close(); onConnected(); });
+  });
+}
+
