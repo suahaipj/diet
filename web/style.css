@@ -164,7 +164,7 @@ small, .small { font-size: 0.82rem; }
 .ring { width: 72px; height: 72px; flex: none; }
 .ring circle, .ring path { fill: none; stroke-width: 10; }
 .ring-bg { stroke: var(--ring-track); }
-.ring-fg { stroke: url(#ring-grad); stroke-linecap: round; }
+.ring-fg { stroke-linecap: round; }
 
 .macro + .macro { margin-top: 10px; }
 .macro-head { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; }
@@ -408,3 +408,29 @@ input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+/* ---------- 기록: 월별 캘린더 ---------- */
+.mode-seg { max-width: 160px; margin: 0 auto 10px; }
+.month-title { margin: 0; font-size: 1.1rem; font-weight: 800; }
+.cal-head, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-head span { text-align: center; font-size: 0.72rem; color: var(--muted); padding-bottom: 4px; }
+.cal-head span:first-child { color: var(--danger); }
+.cal-cell {
+  display: grid; justify-items: center; align-content: start; gap: 1px; min-height: 64px; padding: 4px 0 2px;
+  border: none; border-radius: 10px; background: none; color: var(--text); font: inherit; cursor: pointer; min-width: 0;
+}
+.cal-cell:active { background: var(--surface-2); }
+.cal-cell.empty { cursor: default; }
+.cal-cell.future { opacity: 0.35; cursor: default; }
+.cal-cell.today .cal-num { background: var(--text); color: var(--bg); border-radius: 999px; padding: 0 6px; }
+.cal-num { font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
+.cal-ring { width: 28px; height: 28px; }
+.cal-ring circle, .cal-ring path { stroke-width: 9; }
+.cal-ring.blank { display: grid; place-items: center; font-size: 0.6rem; color: var(--muted); }
+.cal-marks { display: flex; gap: 3px; height: 6px; }
+.mk { display: inline-block; width: 6px; height: 6px; border-radius: 50%; vertical-align: middle; }
+.mk.ex { background: var(--text); }
+.mk.wt { background: var(--muted); }
+.mk.ib { border: 1.5px solid var(--ring-b); box-sizing: border-box; }
+.cal-legend { margin-top: 8px; }
+.mini-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ring-a); vertical-align: -1px; }

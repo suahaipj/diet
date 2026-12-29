@@ -5,7 +5,7 @@ import { localDateString, addDays } from './calc.js';
 import { $, $$, openSheet, toast } from './ui.js';
 import * as store from './store.js';
 import {
-  renderToday, bindToday, renderRecords, bindRecords, currentRecordsDate,
+  renderToday, bindToday, renderRecords, bindRecords, currentRecordsDate, prepareRecords,
   renderCoach, renderGoal, bindGoal,
 } from './views.js';
 import {
@@ -40,6 +40,7 @@ function show(name) {
   });
   render();
   window.scrollTo(0, 0);
+  if (name === 'records' && store.state.ready) prepareRecords(render);
 }
 
 async function loadAll() {

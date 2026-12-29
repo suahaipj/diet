@@ -75,6 +75,20 @@ export async function load(from, to) {
   return r;
 }
 
+/** 기간 중 아직 안 불러온 날이 있으면 기간 전체를 불러옴 (월별 캘린더용, 최대 62일) */
+export async function ensureRange(from, to) {
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if (!state.loaded.has(d)) return load(from, to);
+  }
+  return { ok: true };
+}
+
+/** 그 날짜에 적용되던 목표 (진행 중 우선, 없으면 기간이 겹치는 가장 최근 목표) */
+export function goalOn(date) {
+  const cover = state.goals.filter((g) => g['시작일'] <= date && date <= g['종료일']);
+  return cover.find((g) => g['상태'] === '진행') || cover[cover.length - 1] || null;
+}
+
 /** 아직 불러오지 않은 날짜면 그날만 불러옴 */
 export async function ensureDay(date) {
   if (state.loaded.has(date)) return { ok: true };

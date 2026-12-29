@@ -63,7 +63,9 @@ function burnText(e) {
  * 칼로리 링: 먹은 비율만큼만 호(arc)로 칠함. 안 먹은 부분은 바탕 원만 보임.
  * iPhone Safari에서 stroke-dasharray 방식이 어긋나는 일이 있어 호를 직접 그림.
  */
-function kcalRing(eaten, goal) {
+let ringSeq = 0;
+function kcalRing(eaten, goal, cls = 'ring') {
+  const gid = `ring-grad-${++ringSeq}`; // 숨은 화면의 같은 id를 참조하면 색이 안 나와서 링마다 따로 둠
   const r = 26;
   const p = pct(eaten, goal) / 100;
   const pt = (f) => {
@@ -72,12 +74,12 @@ function kcalRing(eaten, goal) {
   };
   let arc = '';
   if (p >= 0.999) {
-    arc = `<circle cx="32" cy="32" r="${r}" class="ring-fg"/>`;
+    arc = `<circle cx="32" cy="32" r="${r}" class="ring-fg" stroke="url(#${gid})"/>`;
   } else if (p > 0.005) {
-    arc = `<path d="M ${pt(0)} A ${r} ${r} 0 ${p > 0.5 ? 1 : 0} 1 ${pt(p)}" class="ring-fg"/>`;
+    arc = `<path d="M ${pt(0)} A ${r} ${r} 0 ${p > 0.5 ? 1 : 0} 1 ${pt(p)}" class="ring-fg" stroke="url(#${gid})"/>`;
   }
-  return `<svg class="ring" viewBox="0 0 64 64" role="img" aria-label="목표의 ${Math.round(p * 100)}% 먹음">
-    <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+  return `<svg class="${cls}" viewBox="0 0 64 64" role="img" aria-label="목표의 ${Math.round(p * 100)}% 먹음">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" style="stop-color:var(--ring-a)"/><stop offset="1" style="stop-color:var(--ring-b)"/>
     </linearGradient></defs>
     <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
@@ -240,7 +242,91 @@ export function bindToday(el) {
 
 let recordsDate = null;
 
+// 기록 탭 보기 방식(일/월). 이 기기에 기억함
+let recordsMode = (() => { try { return localStorage.getItem('diet-app-records-mode') || 'day'; } catch (e) { return 'day'; } })();
+let recordsMonth = null; // 'YYYY-MM'
+
+function modeSeg() {
+  return `<div class="range-seg mode-seg" role="group" aria-label="보기 방식">
+    <button type="button" data-mode="day" class="${recordsMode === 'day' ? 'on' : ''}" aria-pressed="${recordsMode === 'day'}">일</button>
+    <button type="button" data-mode="month" class="${recordsMode === 'month' ? 'on' : ''}" aria-pressed="${recordsMode === 'month'}">월</button>
+  </div>`;
+}
+
+const monthFirst = (ym) => `${ym}-01`;
+function monthLast(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+}
+function shiftMonth(ym, n) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function renderMonth(el) {
+  const today = localDateString();
+  if (!recordsMonth) recordsMonth = (recordsDate || today).slice(0, 7);
+  const ym = recordsMonth;
+  const first = monthFirst(ym);
+  const last = monthLast(ym);
+  const st = store.state;
+  const loaded = (() => { for (let d = first; d <= last && d <= today; d = addDays(d, 1)) if (!st.loaded.has(d)) return false; return true; })();
+  const weightDays = new Set(st.weights.map((w) => w.date));
+  const inbodyDays = new Set(st.body.filter((r) => ['골격근량_kg', '체지방량_kg', '체지방률_%', '기초대사량_kcal', '내장지방레벨'].some((k) => toNum(r[k]) !== null)).map((r) => r['날짜']));
+  const lead = new Date(`${first}T00:00:00`).getDay(); // 0=일요일
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<div class="cal-cell empty" aria-hidden="true"></div>');
+  let recDays = 0;
+  let exDays = 0;
+  let kcalSum = 0;
+  let kcalDays = 0;
+  for (let d = first; d <= last; d = addDays(d, 1)) {
+    const future = d > today;
+    const day = st.days.get(d) || { meals: [], exercises: [], suppLogs: [] };
+    const kcal = sumNutrients(day.meals)['칼로리_kcal'];
+    const g = store.goalOn(d);
+    const goalKcal = g ? toNum(g['목표_kcal']) : null;
+    const hasMeal = day.meals.length > 0;
+    if (hasMeal || day.exercises.length || weightDays.has(d)) recDays++;
+    if (day.exercises.length) exDays++;
+    if (hasMeal && kcal.known) { kcalSum += kcal.sum; kcalDays++; }
+    const marks = [
+      day.exercises.length ? '<i class="mk ex" title="운동"></i>' : '',
+      inbodyDays.has(d) ? '<i class="mk ib" title="인바디"></i>' : (weightDays.has(d) ? '<i class="mk wt" title="체중"></i>' : ''),
+    ].join('');
+    cells.push(`<button type="button" class="cal-cell${d === today ? ' today' : ''}${future ? ' future' : ''}" data-cal="${d}" ${future ? 'disabled' : ''}
+      aria-label="${esc(dateLabel(d))}${hasMeal ? ` ${fmt(kcal.sum)}kcal` : ''}">
+      <span class="cal-num">${Number(d.slice(8))}</span>
+      ${hasMeal && goalKcal ? kcalRing(kcal.sum, goalKcal, 'ring cal-ring') : `<span class="cal-ring blank">${hasMeal ? fmt(kcal.sum) : ''}</span>`}
+      <span class="cal-marks">${marks}</span>
+    </button>`);
+  }
+  const [y, m] = ym.split('-');
+  el.innerHTML = `
+    ${modeSeg()}
+    <header class="date-nav">
+      <button type="button" class="icon-btn" data-month="-1" aria-label="전달">‹</button>
+      <h2 class="month-title">${y}년 ${Number(m)}월</h2>
+      <button type="button" class="icon-btn" data-month="1" aria-label="다음달" ${ym >= today.slice(0, 7) ? 'disabled' : ''}>›</button>
+    </header>
+    <section class="card">
+      <div class="cal-head">${['일', '월', '화', '수', '목', '금', '토'].map((w) => `<span>${w}</span>`).join('')}</div>
+      <div class="cal-grid">${cells.join('')}</div>
+      ${loaded ? '' : '<p class="empty">불러오는 중…</p>'}
+      <p class="muted small cal-legend"><span class="mini-ring"></span> 목표 대비 먹은 칼로리 · <i class="mk ex"></i> 운동 · <i class="mk wt"></i> 체중 · <i class="mk ib"></i> 인바디</p>
+    </section>
+    <section class="card">
+      <dl class="kv">
+        <div><dt>기록한 날</dt><dd>${recDays}일</dd></div>
+        <div><dt>운동한 날</dt><dd>${exDays}일</dd></div>
+        <div><dt>하루 평균 섭취</dt><dd>${kcalDays ? fmt(Math.round(kcalSum / kcalDays)) + ' kcal' : '—'}</dd></div>
+      </dl>
+    </section>`;
+}
+
 export function renderRecords(el) {
+  if (recordsMode === 'month') { renderMonth(el); return; }
   if (!recordsDate) recordsDate = localDateString();
   const date = recordsDate;
   const loaded = store.state.loaded.has(date);
@@ -254,6 +340,7 @@ export function renderRecords(el) {
     .filter((g) => g.items.length);
 
   el.innerHTML = `
+    ${modeSeg()}
     <header class="date-nav">
       <button type="button" class="icon-btn" data-day="-1" aria-label="전날">‹</button>
       <input type="date" value="${esc(date)}" data-pick aria-label="날짜 선택">
@@ -310,7 +397,33 @@ export function bindRecords(el, rerender) {
       rerender();
     }
   };
+  const loadMonth = async () => {
+    const today = localDateString();
+    const first = monthFirst(recordsMonth);
+    let last = monthLast(recordsMonth);
+    if (last > today) last = today;
+    if (first > today) return;
+    const r = await store.ensureRange(first, last);
+    if (!r.ok) toast(errorText(r), 'error');
+    rerender();
+  };
   el.addEventListener('click', (e) => {
+    const md = e.target.closest('[data-mode]');
+    if (md) {
+      recordsMode = md.dataset.mode;
+      try { localStorage.setItem('diet-app-records-mode', recordsMode); } catch (err) { /* 무시 */ }
+      if (recordsMode === 'month') { recordsMonth = (recordsDate || localDateString()).slice(0, 7); rerender(); loadMonth(); } else go(recordsDate || localDateString());
+      return;
+    }
+    const mn = e.target.closest('[data-month]');
+    if (mn) { recordsMonth = shiftMonth(recordsMonth, Number(mn.dataset.month)); rerender(); loadMonth(); return; }
+    const cd = e.target.closest('[data-cal]');
+    if (cd) {
+      recordsMode = 'day';
+      try { localStorage.setItem('diet-app-records-mode', 'day'); } catch (err) { /* 무시 */ }
+      go(cd.dataset.cal);
+      return;
+    }
     const nav = e.target.closest('[data-day]');
     if (nav) go(addDays(recordsDate, Number(nav.dataset.day)));
     const add = e.target.closest('[data-add]');
@@ -326,6 +439,20 @@ export function bindRecords(el, rerender) {
   el.addEventListener('change', (e) => {
     if (e.target.matches('[data-pick]') && e.target.value) go(e.target.value);
   });
+}
+
+/** 기록 탭을 열 때: 월 보기면 그 달을 불러옴 */
+export async function prepareRecords(rerender) {
+  if (recordsMode !== 'month') return;
+  if (!recordsMonth) recordsMonth = (recordsDate || localDateString()).slice(0, 7);
+  const today = localDateString();
+  const first = monthFirst(recordsMonth);
+  let last = monthLast(recordsMonth);
+  if (last > today) last = today;
+  if (first > today) return;
+  const r = await store.ensureRange(first, last);
+  if (!r.ok) toast(errorText(r), 'error');
+  rerender();
 }
 
 export function currentRecordsDate() {
