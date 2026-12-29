@@ -1,5 +1,5 @@
 // 시작점: 연결 확인, 데이터 불러오기, 탭 전환, 기록(+) 버튼.
-import { loadSettings } from './api.js';
+import { loadSettings, requestPersist, readSetupLink } from './api.js';
 import { errorText } from './api.js';
 import { localDateString, addDays } from './calc.js';
 import { $, $$, openSheet, toast } from './ui.js';
@@ -104,6 +104,8 @@ function openAddMenu() {
 }
 
 function init() {
+  readSetupLink();
+  requestPersist();
   store.onChange(render);
   store.setNotifier((r, op) => toast(`시트 저장 실패로 되돌림: ${errorText(r)}`, 'error'));
   bindToday($('#view-today'));

@@ -48,6 +48,34 @@ export function clearSettings() {
   localStorage.removeItem(STORE_KEY);
 }
 
+/** iPhone이 저장 공간을 비우지 않도록 오래 보관을 요청함 (지원하는 브라우저만) */
+export async function requestPersist() {
+  try {
+    if (navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) {
+      await navigator.storage.persist();
+    }
+  } catch (e) { /* 지원 안 함 */ }
+}
+
+// 설정 링크: 주소#url=... 로 열면 주소 칸을 채움. 비밀번호는 넣지 않음.
+// 주소는 링크에만 있고 저장소에는 들어가지 않음.
+const LINK_KEY = 'diet-app-link-url';
+export function readSetupLink() {
+  const m = location.hash.match(/^#url=(.+)$/);
+  if (!m) return;
+  try {
+    const url = decodeURIComponent(m[1]);
+    if (isValidUrl(url)) sessionStorage.setItem(LINK_KEY, url);
+  } catch (e) { /* 잘못된 링크 */ }
+  history.replaceState(null, '', location.pathname + location.search);
+}
+export function linkedUrl() {
+  try { return sessionStorage.getItem(LINK_KEY) || ''; } catch (e) { return ''; }
+}
+export function setupLinkFor(url) {
+  return `${location.origin}${location.pathname}#url=${encodeURIComponent(url)}`;
+}
+
 export function isValidUrl(s) {
   try {
     const u = new URL(s);

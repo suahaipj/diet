@@ -6,7 +6,7 @@ import {
 } from './calc.js';
 import { esc, openSheet, toast, formValues, busy, fmt, $ } from './ui.js';
 import * as store from './store.js';
-import { callApi, errorText, loadSettings, saveSettings, clearSettings, isValidUrl } from './api.js';
+import { callApi, errorText, loadSettings, saveSettings, clearSettings, isValidUrl, linkedUrl, setupLinkFor } from './api.js';
 
 export const BODY_PARTS = ['가슴', '등', '어깨', '팔', '하체', '코어', '전신', '유산소', '기타'];
 const SUPP_TIMES = ['아침', '점심', '저녁', '자기 전', '아무 때나'];
@@ -471,16 +471,20 @@ export function openBodyForm(date) {
 
 export function settingsFormHtml() {
   const s = loadSettings();
-  return `<form class="form" data-settings novalidate>
+  const url = s ? s.url : linkedUrl();
+  // 주소 칸을 '아이디'로 표시해 iPhone 암호(키체인)가 주소+비밀번호를 함께 저장하고, 다음에 한 번에 채우게 함
+  return `<form class="form" data-settings novalidate action="#" method="post">
     <label class="field">Apps Script 웹앱 주소
-      <input type="url" name="url" placeholder="https://script.google.com/macros/s/.../exec"
-        autocomplete="off" autocapitalize="off" spellcheck="false" required value="${s ? esc(s.url) : ''}"></label>
+      <input type="text" inputmode="url" name="url" placeholder="https://script.google.com/macros/s/.../exec"
+        autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required value="${esc(url)}"></label>
+    ${!s && url ? '<p class="hint">설정 링크로 주소를 채웠음. 비밀번호만 넣으면 됨</p>' : ''}
     <label class="field">비밀번호
       <input type="password" name="password" autocomplete="current-password" required></label>
-    <p class="hint">주소와 비밀번호는 이 기기 브라우저에만 저장됨</p>
+    <p class="hint">주소와 비밀번호는 이 기기 브라우저에만 저장됨. iPhone이 암호 저장을 물으면 '저장'을 누르면, 다음부터 주소 칸을 눌러 키보드 위 제안 하나로 둘 다 채워짐</p>
     <div class="form-actions"><button type="submit" class="btn primary">저장하고 연결 확인</button></div>
     <p class="status" data-status role="status" aria-live="polite"></p>
     ${s ? `<div class="stack">
+      <button type="button" class="btn" data-copy-link>설정 링크 복사 (주소 자동 채움)</button>
       <button type="button" class="btn" data-ping>응답 시간 측정 (5회)</button>
       <button type="button" class="btn danger" data-forget>이 기기에서 설정 지우기</button>
     </div>` : ''}
@@ -492,7 +496,9 @@ export function bindSettingsForm(form, onConnected) {
   const set = (t, k = '') => { status.textContent = t; status.className = `status ${k}`; };
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const url = form.elements.url.value.trim();
+    let url = form.elements.url.value.trim();
+    const m = url.match(/#url=(.+)$/); // 설정 링크를 통째로 붙여 넣은 경우
+    if (m) { try { url = decodeURIComponent(m[1]); form.elements.url.value = url; } catch (e) { /* 그대로 둠 */ } }
     const password = form.elements.password.value;
     if (!isValidUrl(url)) { set('https 주소를 입력', 'error'); return; }
     set('연결 확인 중…');
@@ -521,6 +527,17 @@ export function bindSettingsForm(form, onConnected) {
         const s = [...times].sort((a, b) => a - b);
         set(`각 회: ${times.join(', ')} ms\n최소 ${s[0]} · 중앙값 ${s[2]} · 최대 ${s[4]} ms`, 'ok');
       });
+    }
+    if (e.target.closest('[data-copy-link]')) {
+      const s = loadSettings();
+      if (!s) return;
+      const link = setupLinkFor(s.url);
+      try {
+        await navigator.clipboard.writeText(link);
+        set('설정 링크를 복사함. 메모 앱에 저장해 두고, 다시 설정이 필요할 때 링크를 길게 눌러 복사해 주소 칸에 붙여 넣으면 됨 (비밀번호는 안 들어 있음)', 'ok');
+      } catch (err) {
+        set(link, 'ok'); // 복사가 안 되면 화면에 보여 줌
+      }
     }
     if (e.target.closest('[data-forget]')) {
       const n = store.pendingCount();
