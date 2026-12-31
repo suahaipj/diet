@@ -6,7 +6,7 @@ import {
 } from './calc.js';
 import { esc, openSheet, toast, formValues, busy, fmt, $ } from './ui.js';
 import * as store from './store.js';
-import { clearMealChat } from './mealchat.js';
+import { clearCoachChat } from './coach.js';
 import { callApi, errorText, loadSettings, saveSettings, clearSettings, isValidUrl, linkedUrl, setupLinkFor } from './api.js';
 
 export const BODY_PARTS = ['가슴', '등', '어깨', '팔', '하체', '코어', '전신', '유산소', '기타'];
@@ -651,7 +651,7 @@ export function bindSettingsForm(form, onConnected) {
       if (!confirm(`이 기기에 저장된 주소와 비밀번호를 지울까요?${n ? `\n시트에 아직 못 보낸 기록 ${n}개도 함께 지워짐` : ''}`)) return;
       clearSettings();
       store.clearLocalData();
-      clearMealChat();
+      clearCoachChat();
       location.reload();
     }
   });

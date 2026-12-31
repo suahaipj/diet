@@ -70,7 +70,7 @@ http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
-      const slow = body.indexOf('"action":"analyzeMeal"') >= 0;
+      const slow = /"action":"(analyzeMeal|coachChat)"/.test(body);
       setTimeout(() => {
         const out = env.ctx.doPost({ postData: { contents: body } }).body;
         res.writeHead(200, { 'Content-Type': 'application/json' });

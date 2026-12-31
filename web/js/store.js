@@ -365,6 +365,13 @@ export function latestWeight() {
   return w.length ? w[w.length - 1] : null;
 }
 
+/** 트래커에 생리 시작·종료를 적은 뒤 서버가 돌려준 새 기록으로 바꿈 */
+export function setPeriod(period) {
+  state.period = period || null;
+  saveSnapshot();
+  emit();
+}
+
 export function newId(prefix) {
   const u = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
   return `${prefix}-${u.replace(/-/g, '').slice(0, 16)}`;

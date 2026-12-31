@@ -6,6 +6,8 @@ import {
 } from './calc.js';
 import { esc, fmt, dateLabel, shortDate, toast, busy, openSheet } from './ui.js';
 import * as store from './store.js';
+import { coachSvg } from './character.js';
+import { coachProfile, openCoachSettings } from './coach.js';
 import { errorText } from './api.js';
 import {
   openMealForm, openExerciseForm, openSupplementManager, openGoalForm, openWeightForm, openBodyForm,
@@ -212,10 +214,14 @@ export function renderToday(el) {
     </header>
 
     ${(() => { const pl = periodLine(periodPlan(st.period, today), today); return pl ? `<p class="period-line"><i class="mk per"></i>${esc(pl)}</p>` : ''; })()}
-    <div class="coach">
-      <div class="coach-avatar glass" aria-hidden="true">🙂</div>
-      <p class="bubble">${esc(coachLine(d, goal))}</p>
-    </div>
+    ${(() => {
+      const cp = coachProfile();
+      const mood = d.exercises.length ? '칭찬' : d.meals.length ? '기본' : '기본';
+      return `<button type="button" class="coach" data-act="coach" aria-label="${esc(cp.name)}와 대화하기">
+        <span class="coach-avatar glass">${coachSvg(cp.animal || '수달', mood)}</span>
+        <span class="bubble">${esc(coachLine(d, goal))}</span>
+      </button>`;
+    })()}
 
     ${goal ? `
     <section class="card kcal-card" role="button" tabindex="0" data-act="toggle-meals" aria-expanded="${todayMealsOpen}" aria-label="칼로리. 눌러서 먹은 음식 ${todayMealsOpen ? '접기' : '보기'}">
@@ -288,6 +294,7 @@ export function bindToday(el) {
       if (a === 'exercise') openExerciseForm({ date: localDateString() });
       if (a === 'supps') openSupplementManager();
       if (a === 'records') document.querySelector('.tabbar [data-tab="records"]').click();
+      if (a === 'coach') document.querySelector('.tabbar [data-tab="coach"]').click();
       if (a === 'refresh') { hardRefresh(act); return; }
       if (a === 'toggle-meals') { todayMealsOpen = !todayMealsOpen; renderToday(el); return; }
     }
@@ -631,16 +638,6 @@ export function currentRecordsDate() {
   return recordsDate || localDateString();
 }
 
-// ---------------------------------------------------------------- 코치
-
-export function renderCoach(el) {
-  el.innerHTML = `
-    <h2 class="page-title">코치</h2>
-    <section class="card empty-card">
-      <p>코치 채팅은 5단계에서 만듦.<br>지금은 오늘·기록 화면에서 직접 기록함</p>
-    </section>`;
-}
-
 // ---------------------------------------------------------------- 목표
 
 // 체중 추세 표시 기간. 이 기기 설정으로 저장함 (기본 1년, 2026-12-30 사용자 요청)
@@ -916,6 +913,7 @@ export function renderGoal(el) {
       <ul class="list compact">
         <li><button type="button" class="list-btn" data-act="past-goals"><span>지난 목표${past.length ? ` <small class="muted">${past.length}개</small>` : ''}</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="past-inbody"><span>지난 인바디${inbodyRows().length ? ` <small class="muted">${inbodyRows().length}개</small>` : ''}</span><span aria-hidden="true">›</span></button></li>
+        <li><button type="button" class="list-btn" data-act="coach-settings"><span>코치 설정 <small class="muted">${esc(coachProfile().animal ? `${coachProfile().name} · ${coachProfile().tone}` : '고르기 전')}</small></span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="supps"><span>영양제 관리</span><span aria-hidden="true">›</span></button></li>
         <li><button type="button" class="list-btn" data-act="settings"><span>연결 설정</span><span aria-hidden="true">›</span></button></li>
         <li><label class="list-row night-row"><span>야간 근무 모드<small class="muted">하루를 낮 12시에 나누고 끼니 시간을 12시간 밂. 이 기기에만 적용</small></span>
@@ -966,6 +964,7 @@ export function bindGoal(el, { openSettings }) {
     if (a === 'new-goal' || a === 'edit-goal') openGoalForm();
     if (a === 'weight') openWeightForm();
     if (a === 'inbody') openBodyForm();
+    if (a === 'coach-settings') openCoachSettings();
     if (a === 'supps') openSupplementManager();
     if (a === 'settings') openSettings();
     if (a === 'past-goals') openSheet('지난 목표', pastGoalsHtml(pastGoals(), store.state.summaries));

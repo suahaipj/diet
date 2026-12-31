@@ -81,7 +81,7 @@ function fakeCoach(text) {
     exercises: [], body: { has: false, date: '', weightKg: null, muscleKg: null, fatKg: null, fatPct: null, bmr: null, visceral: null },
     supplements: [], period: { has: false, kind: 'none', date: '' }, memo: { has: false, date: '', text: '' }, recommendations: [],
   };
-  if (/먹었|마셨|사진/.test(msg) || /\(말 없음/.test(msg)) {
+  if (/먹었어|마셨어|사진/.test(msg) || /\(말 없음/.test(msg)) {
     const m = fakeMeal(/\(말 없음/.test(msg) ? '' : msg, prevMatch ? JSON.parse(prevMatch[1]) : null, nowDate);
     out.meal = { has: true, items: m.items, summary: m.summary, question: m.question, newMeal: m.newMeal, when: m.when };
     out.reply = '식단 정리했어. 확인 카드에서 저장을 눌러 줘';

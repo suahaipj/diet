@@ -6,13 +6,13 @@ import { $, $$, openSheet, toast } from './ui.js';
 import * as store from './store.js';
 import {
   renderToday, bindToday, renderRecords, bindRecords, currentRecordsDate, prepareRecords, resetRecords,
-  renderCoach, renderGoal, bindGoal,
+  renderGoal, bindGoal,
 } from './views.js';
 import {
   openMealForm, openExerciseForm, openWeightForm, openGoalForm, openBodyForm,
   settingsFormHtml, bindSettingsForm, openSettingsSheet,
 } from './forms.js';
-import { openMealChat } from './mealchat.js';
+import { renderCoach, pickCoachPhoto, scrollCoachToEnd } from './coach.js';
 
 const VIEWS = {
   today: { el: () => $('#view-today'), render: renderToday },
@@ -54,7 +54,7 @@ function show(name) {
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   render();
-  window.scrollTo(0, 0);
+  if (name === 'coach') scrollCoachToEnd(); else window.scrollTo(0, 0);
   if (name === 'records' && store.state.ready) prepareRecords(render);
 }
 
@@ -98,20 +98,20 @@ function startApp() {
 
 function openAddMenu() {
   openSheet('기록하기', `<div class="add-grid">
-      <button type="button" class="add-btn wide" data-add="chat"><span aria-hidden="true">📷</span>사진·글로 식단 기록</button>
+      <button type="button" class="add-btn wide" data-add="chat"><span aria-hidden="true">📷</span>사진 찍어 코치에게 보내기</button>
       <button type="button" class="add-btn" data-add="meal"><span aria-hidden="true">🍚</span>식단</button>
       <button type="button" class="add-btn" data-add="exercise"><span aria-hidden="true">🏃</span>운동</button>
       <button type="button" class="add-btn" data-add="weight"><span aria-hidden="true">⚖️</span>체중</button>
       <button type="button" class="add-btn" data-add="supps"><span aria-hidden="true">💊</span>영양제 체크</button>
       <button type="button" class="add-btn" data-add="inbody"><span aria-hidden="true">📊</span>인바디</button>
     </div>
-    <p class="hint">식단 버튼은 영양값을 직접 넣는 양식임</p>`, (sheet, close) => {
+    <p class="hint">말로 남기려면 코치 탭에서 보내면 됨. 식단 버튼은 영양값을 직접 넣는 양식임</p>`, (sheet, close) => {
     sheet.addEventListener('click', (e) => {
       const b = e.target.closest('[data-add]');
       if (!b) return;
       close();
       const date = current === 'records' ? currentRecordsDate() : localDateString();
-      if (b.dataset.add === 'chat') openMealChat({ date });
+      if (b.dataset.add === 'chat') { show('coach'); pickCoachPhoto(); }
       if (b.dataset.add === 'meal') openMealForm({ date });
       if (b.dataset.add === 'exercise') openExerciseForm({ date });
       if (b.dataset.add === 'weight') openWeightForm(date);
