@@ -4,7 +4,7 @@
  * 스크립트 속성(프로젝트 설정 > 스크립트 속성)에서 읽는 값:
  *   APP_PASSWORD : 앱 비밀번호
  *   SHEET_ID     : 기록용 구글 시트 ID
- *   PERIOD_SHEET_ID : (선택) 생리 트래커 시트 ID, 읽기만 함
+ *   PERIOD_SHEET_ID : (선택) 생리 트래커 시트 ID. 읽고, 코치 확인 카드에서 시작일·종료일만 씀
  *   GEMINI_API_KEY, GEMINI_MODEL : (3단계) AI 키·모델. ai.gs에서 읽음
  *   FOODDB_KEY   : (3단계) 공공데이터포털 식품영양성분DB 인증키(Decoding 키)
  *   AI_DAILY_LIMIT : (선택) 하루 AI 호출 한도, 기본 50
@@ -122,6 +122,10 @@ function handleRequest_(e) {
       return withLock_(() => saveGoal_(req.goal, req.today));
     case 'analyzeMeal':
       return analyzeMeal_(req);
+    case 'coachChat':
+      return coachChat_(req);
+    case 'savePeriod':
+      return withLock_(() => savePeriod_(req.kind, req.date));
     case 'searchFood':
       return searchFood_(req.q);
     case 'aiCheck':
@@ -169,7 +173,15 @@ function analyzeMeal_(req) {
   useAiQuota_();
   const ai = aiAnalyzeMeal_({ image: image, mime: mime, note: note, previous: previous, now: now });
 
-  const items = ai.items.slice(0, 30).map((it) => {
+  const items = mealItems_(ai.items);
+  // 이전 카드를 함께 보냈는데 AI가 다른 때 먹은 새 식사로 보면 newMeal=true (화면이 새 카드를 만듦)
+  const newMeal = previous.length ? ai.newMeal === true : true;
+  return { ok: true, items: items, summary: String(ai.summary || '').slice(0, 300), question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), newMeal: newMeal, dbReady: !!foodDbKey_() };
+}
+
+/** AI가 정리한 음식 목록 → 화면 카드용. 가공식품만 DB에서 찾고 나머지는 AI 추정값을 100g당으로 바꿈 */
+function mealItems_(aiItems) {
+  return (Array.isArray(aiItems) ? aiItems : []).slice(0, 30).map((it) => {
     const name = String(it.name || '').slice(0, 100);
     const grams = posNum_(it.grams);
     const item = {
@@ -201,9 +213,6 @@ function analyzeMeal_(req) {
     }
     return item;
   });
-  // 이전 카드를 함께 보냈는데 AI가 다른 때 먹은 새 식사로 보면 newMeal=true (화면이 새 카드를 만듦)
-  const newMeal = previous.length ? ai.newMeal === true : true;
-  return { ok: true, items: items, summary: String(ai.summary || '').slice(0, 300), question: String(ai.question || '').slice(0, 300), when: cleanWhen_(ai.when), newMeal: newMeal, dbReady: !!foodDbKey_() };
 }
 
 /** AI가 읽은 먹은 때. 형식이 틀린 칸은 버림 (화면은 빈 칸이면 기존 값을 그대로 씀) */
@@ -503,8 +512,277 @@ function load_(from, to, today) {
   };
 }
 
-/* ============================== 생리 트래커 (읽기 전용) ==============================
- * 사용자가 따로 쓰는 '생리 주기 트래커' 스프레드시트를 읽기만 함. 그 파일에는 쓰지 않음.
+// ---------------------------------------------------------------------------
+// 헬스 코치 채팅 (5단계)
+// ---------------------------------------------------------------------------
+
+const COACH_HISTORY_MAX = 12;   // AI에 함께 보내는 최근 대화 수 (제안값)
+const COACH_DAYS = 7;           // 근거로 쓰는 최근 날짜 수 (지시서 4-5)
+const COACH_MOODS = ['기본', '생각 중', '칭찬', '걱정', '휴식'];
+const EXERCISE_PARTS = ['가슴', '등', '어깨', '팔', '하체', '코어', '전신', '유산소', '기타'];
+
+// 심한 통증·오래가는 통증·위험 신호. 걸리면 AI를 부르지 않고 운동 대신 진료를 권함 (지시서 6장)
+const SEVERE_PAIN_RE = new RegExp([
+  '(너무|엄청|극심|심하게|심한|죽을\\s*것\\s*같이|참을\\s*수\\s*없)[^.!?\\n]{0,12}(아파|아프|통증|쑤시|결려|저려)',
+  '(아파|통증|아픈|쑤시)[^.!?\\n]{0,8}(너무|심해|심함|참을\\s*수)',
+  '(\\d+\\s*(주|주일|달|개월)|일주일|한\\s*달|몇\\s*주|몇\\s*달)\\s*(째|넘게|이상|동안|내내)?[^.!?\\n]{0,12}(아파|아프|통증|저려|저림)',
+  '(계속|안\\s*낫|낫지\\s*않|점점\\s*심해)[^.!?\\n]{0,10}(아파|아프|통증|저려)',
+  '(저림|저려|감각이\\s*없|마비|힘이\\s*안\\s*들어)',
+  '(부었|붓고|부어서|퉁퉁)',
+  '(못\\s*걷|걷기\\s*힘들|못\\s*움직|움직일\\s*수\\s*없|숨이\\s*(차|막)|호흡이\\s*힘)',
+  '(가슴|흉부)[^.!?\\n]{0,8}(통증|아파|조여|답답)',
+  '(골절|부러진|부러졌|인대|삐었|삐끗해서\\s*못|탈구|피가\\s*(나|안\\s*멈))',
+].join('|'));
+
+function isSeverePain_(text) {
+  return SEVERE_PAIN_RE.test(String(text || ''));
+}
+
+/**
+ * 코치에게 말(과 사진)을 보내면 답과 함께, 말 속의 기록(식단·운동·체중·인바디·영양제·생리·메모)과
+ * 운동 추천을 돌려줌. 시트에는 쓰지 않음. 기록은 화면의 확인 카드에서 사용자가 저장을 눌러야 들어감.
+ */
+function coachChat_(req) {
+  const message = cleanText_(typeof req.message === 'string' ? req.message.trim() : '');
+  const image = typeof req.image === 'string' && req.image ? req.image : '';
+  if (!message && !image) fail_('invalid_coach_input', '말이나 사진이 필요함');
+  if (image.length > MAX_IMAGE_CHARS) fail_('invalid_coach_input', '사진이 너무 큼');
+  const mime = /^image\/(jpeg|png|webp)$/.test(req.mime) ? req.mime : 'image/jpeg';
+  const now = /^\d{4}-\d{2}-\d{2} \([^)]{1,3}\) \d{2}:\d{2}$/.test(req.now) ? req.now : todayInSheetTz_();
+  const night = req.night === true;
+  const today = isValidDate_(req.today) ? req.today : now.slice(0, 10);
+  const history = (Array.isArray(req.history) ? req.history : []).slice(-COACH_HISTORY_MAX).map((h) => ({
+    role: h && h.role === 'me' ? '사용자' : '코치',
+    text: String(h && h.text || '').slice(0, 400),
+  })).filter((h) => h.text);
+  const previousMeal = Array.isArray(req.previousMeal) ? req.previousMeal.slice(0, 30).map(slimItem_) : [];
+
+  const ctx = coachContext_(today, night);
+  const coach = coachPersona_(ctx.profile);
+
+  // 심한 통증 문장은 AI 없이 바로 진료를 권함 (한도도 쓰지 않음)
+  if (isSeverePain_(message)) {
+    return coachResult_({
+      reply: '그 정도 통증이면 운동은 쉬고 병원(정형외과·재활의학과)에서 먼저 진료를 받아 보셈. 붓기·저림·감각 이상이 있거나 점점 심해지면 빨리 가는 게 좋음. 진료 후 괜찮다고 하면 그때 맞춰서 다시 운동을 짜 줄게.',
+      mood: '걱정', safety: true,
+    }, ctx);
+  }
+
+  useAiQuota_();
+  const ai = aiCoach_({
+    coach: coach, now: now, today: today, night: night, context: ctx.forAi, history: history,
+    message: message, image: image, mime: mime, previousMeal: previousMeal,
+  });
+  const severe = ai.pain === 'severe';
+  return coachResult_({
+    reply: ai.reply, mood: ai.mood, safety: severe,
+    quickReplies: ai.quickReplies,
+    meal: ai.meal, previousMeal: previousMeal,
+    exercises: ai.exercises, body: ai.body, supplements: ai.supplements, period: ai.period, memo: ai.memo,
+    recommendations: severe ? [] : ai.recommendations,
+  }, ctx);
+}
+
+/** AI 결과를 검사해 화면에 보낼 모양으로 바꿈. 형식이 틀린 칸은 버림 */
+function coachResult_(r, ctx) {
+  const out = {
+    ok: true,
+    reply: String(r.reply || '').trim().slice(0, 500) || '잘 못 알아들었음. 한 번만 다시 말해 줄래?',
+    mood: COACH_MOODS.indexOf(r.mood) >= 0 ? r.mood : '기본',
+    safety: r.safety === true,
+    quickReplies: (Array.isArray(r.quickReplies) ? r.quickReplies : []).map((q) => String(q || '').trim().slice(0, 30)).filter(Boolean).slice(0, 3),
+    meal: null, exercises: [], body: null, supplements: [], period: null, memo: null, recommendations: [],
+    dbReady: !!foodDbKey_(),
+  };
+  if (r.safety) out.mood = '걱정';
+
+  const m = r.meal;
+  if (m && m.has === true && Array.isArray(m.items) && m.items.length) {
+    out.meal = {
+      items: mealItems_(m.items),
+      summary: String(m.summary || '').slice(0, 300),
+      question: String(m.question || '').slice(0, 300),
+      when: cleanWhen_(m.when),
+      newMeal: r.previousMeal && r.previousMeal.length ? m.newMeal === true : true,
+    };
+  }
+
+  out.exercises = (Array.isArray(r.exercises) ? r.exercises : []).slice(0, 10).map((x) => {
+    x = x || {};
+    const name = String(x.name || '').trim().slice(0, 60);
+    if (!name) return null;
+    const date = isValidDate_(x.date) ? x.date : '';
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time) ? x.time : '';
+    return {
+      '종목': name,
+      '부위': EXERCISE_PARTS.indexOf(x.part) >= 0 ? x.part : '',
+      '세트': posNum_(x.sets), '횟수': posNum_(x.reps), '무게_kg': posNum_(x.weightKg),
+      '시간_분': posNum_(x.minutes), '거리_km': posNum_(x.km),
+      '메모': String(x.note || '').slice(0, 200),
+      date: date, time: time,
+    };
+  }).filter(Boolean);
+
+  const b = r.body;
+  if (b && b.has === true) {
+    const body = { date: isValidDate_(b.date) ? b.date : '' };
+    const map = { weightKg: '체중_kg', muscleKg: '골격근량_kg', fatKg: '체지방량_kg', fatPct: '체지방률_%', bmr: '기초대사량_kcal', visceral: '내장지방레벨' };
+    let any = false;
+    Object.keys(map).forEach((k) => { body[map[k]] = posNum_(b[k]); if (body[map[k]] !== '') any = true; });
+    if (body['체중_kg'] !== '' && (body['체중_kg'] < 20 || body['체중_kg'] > 300)) body['체중_kg'] = '';
+    if (body['기초대사량_kcal'] !== '' && (body['기초대사량_kcal'] < 600 || body['기초대사량_kcal'] > 4000)) body['기초대사량_kcal'] = '';
+    if (any) out.body = body;
+  }
+
+  const products = ctx.products;
+  out.supplements = (Array.isArray(r.supplements) ? r.supplements : []).slice(0, 10).map((x) => {
+    x = x || {};
+    const p = products.find((pp) => pp.id === x.productId) || products.find((pp) => pp.name === x.productId);
+    if (!p) return null;
+    return {
+      '제품ID': p.id, name: p.name, '수량': posNum_(x.qty) || 1,
+      date: isValidDate_(x.date) ? x.date : '',
+      time: /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time) ? x.time : '',
+    };
+  }).filter(Boolean);
+
+  const pr = r.period;
+  if (pr && pr.has === true && (pr.kind === 'start' || pr.kind === 'end') && ctx.periodReady) {
+    out.period = { kind: pr.kind, date: isValidDate_(pr.date) ? pr.date : '' };
+  }
+
+  const me = r.memo;
+  if (me && me.has === true && String(me.text || '').trim()) {
+    out.memo = { date: isValidDate_(me.date) ? me.date : '', text: cleanText_(String(me.text)).slice(0, 300) };
+  }
+
+  out.recommendations = (Array.isArray(r.recommendations) ? r.recommendations : []).slice(0, 3).map((x) => {
+    x = x || {};
+    const name = String(x.name || '').trim().slice(0, 60);
+    if (!name) return null;
+    return {
+      name: name,
+      part: EXERCISE_PARTS.indexOf(x.part) >= 0 ? x.part : '',
+      reason: String(x.reason || '').slice(0, 200),
+      sets: posNum_(x.sets), reps: posNum_(x.reps), minutes: posNum_(x.minutes),
+      amount: String(x.amount || '').slice(0, 40),
+      alt: String(x.alt || '').slice(0, 120),
+    };
+  }).filter(Boolean);
+  return out;
+}
+
+/** 프로필의 코치 설정 (동물·이름·말투). 비어 있으면 기본값 */
+function coachPersona_(profile) {
+  const animals = ['수달', '토끼', '고양이', '곰', '레서판다'];
+  const animal = animals.indexOf(profile['코치 동물']) >= 0 ? profile['코치 동물'] : '수달';
+  return {
+    animal: animal,
+    name: String(profile['코치 이름'] || '').slice(0, 20) || animal,
+    tone: profile['코치 말투'] === '담백함' ? '담백함' : '다정함',
+  };
+}
+
+/**
+ * 코치가 근거로 쓸 시트 기록: 프로필, 진행 중 목표, 오늘 기록, 최근 7일 요약, 체중 추세, 영양제 목록, 생리.
+ * night=true(야간 근무 모드)면 하루를 낮 12시부터 다음 날 낮 12시로 묶음 (화면과 같은 기준).
+ */
+function coachContext_(today, night) {
+  const profile = {};
+  readTab_('프로필').rows.forEach((r) => { if (r['항목']) profile[r['항목']] = r['값']; });
+  const days = [];
+  for (let i = COACH_DAYS - 1; i >= 0; i--) days.push(addDays_(today, -i));
+  const dayOf = (dt) => {
+    if (!dt) return '';
+    const d = dt.slice(0, 10);
+    return night && Number(dt.slice(11, 13)) < 12 ? addDays_(d, -1) : d;
+  };
+  const inDays = (dt) => days.indexOf(dayOf(dt)) >= 0;
+
+  const meals = readTab_('식단').rows.filter((r) => inDays(r['일시']));
+  const exercises = readTab_('운동').rows.filter((r) => inDays(r['일시']));
+  const suppLogs = readTab_('영양제기록').rows.filter((r) => inDays(r['일시']));
+  const productRows = readTab_('영양제목록').rows;
+  const products = [];
+  productRows.forEach((r) => {
+    if (!r['제품ID'] || r['사용여부'] === 'N' || products.some((p) => p.id === r['제품ID'])) return;
+    products.push({ id: r['제품ID'], name: r['제품명'], time: r['복용시간'] || '' });
+  });
+  const goal = readTab_('목표').rows.map(stripRow_).find((g) => g['상태'] === GOAL_ACTIVE) || null;
+  const body = readTab_(BODY_TAB).rows.filter((r) => r['날짜']).map(stripRow_)
+    .sort((a, b) => (a['날짜'] < b['날짜'] ? -1 : 1));
+
+  const sum = (rows, k) => {
+    let s = 0; let any = false;
+    rows.forEach((r) => { if (r[k] !== null && r[k] !== '' && r[k] !== undefined) { s += Number(r[k]); any = true; } });
+    return any ? Math.round(s * 10) / 10 : null;
+  };
+  const daily = days.map((d) => {
+    const ms = meals.filter((r) => dayOf(r['일시']) === d);
+    const es = exercises.filter((r) => dayOf(r['일시']) === d);
+    return {
+      날짜: d, 식단기록수: ms.length,
+      kcal: sum(ms, '칼로리_kcal'), 탄수화물_g: sum(ms, '탄수화물_g'), 단백질_g: sum(ms, '단백질_g'),
+      지방_g: sum(ms, '지방_g'), 당류_g: sum(ms, '당류_g'),
+      운동: es.map((e) => e['종목'] + (e['부위'] ? '(' + e['부위'] + ')' : '')),
+      영양제: suppLogs.filter((r) => dayOf(r['일시']) === d).length,
+    };
+  });
+  const todayMeals = meals.filter((r) => dayOf(r['일시']) === today).map((r) => ({
+    일시: r['일시'], 끼니: r['끼니'], 음식명: r['음식명'], 분량_g: r['분량_g'], kcal: r['칼로리_kcal'],
+  }));
+  const todayExercises = exercises.filter((r) => dayOf(r['일시']) === today).map((r) => ({
+    종목: r['종목'], 부위: r['부위'], 세트: r['세트'], 횟수: r['횟수'], 무게_kg: r['무게_kg'], 시간_분: r['시간_분'],
+  }));
+  const takenToday = suppLogs.filter((r) => dayOf(r['일시']) === today).map((r) => r['제품ID']);
+  const weights = body.filter((r) => r['체중_kg'] !== null).slice(-14).map((r) => ({ 날짜: r['날짜'], kg: r['체중_kg'] }));
+  const inbody = body.filter((r) => r['기초대사량_kcal'] !== null || r['체지방률_%'] !== null || r['골격근량_kg'] !== null);
+  const lastInbody = inbody.length ? inbody[inbody.length - 1] : null;
+  const memoToday = (body.find((r) => r['날짜'] === today) || {})['메모'] || '';
+
+  let periodInfo = null;
+  const period = readPeriod_();
+  if (period && period.records) {
+    const recs = period.records.slice(-4);
+    periodInfo = { 최근기록: recs.map((r) => ({ 시작일: r.start, 종료일: r.end || '(진행 중이거나 비어 있음)' })) };
+  }
+
+  const forAi = {
+    프로필: {
+      성별: profile['성별'] || '', 키: profile['키'] || '', 생년: profile['생년'] || '', 활동량: profile['활동량'] || '',
+      '운동 환경': profile['운동 환경'] || '(기록 없음: 집, 맨몸으로 가정)', '피할 음식·동작': profile['피할 음식·동작'] || '',
+    },
+    진행중목표: goal ? {
+      기간: goal['시작일'] + ' ~ ' + goal['종료일'], 시작체중_kg: goal['시작체중_kg'], 목표체중_kg: goal['목표체중_kg'],
+      하루목표_kcal: goal['목표_kcal'], 탄수화물_g: goal['탄수화물_g'], 단백질_g: goal['단백질_g'], 지방_g: goal['지방_g'], 당류_g: goal['당류_g'],
+    } : '(진행 중 목표 없음)',
+    오늘: {
+      날짜: today, 식단: todayMeals, 운동: todayExercises,
+      먹은영양제: products.filter((p) => takenToday.indexOf(p.id) >= 0).map((p) => p.name),
+      안먹은영양제: products.filter((p) => takenToday.indexOf(p.id) < 0).map((p) => p.name),
+      하루메모: memoToday,
+    },
+    최근7일: daily,
+    체중: weights,
+    최근인바디: lastInbody ? {
+      날짜: lastInbody['날짜'], 체지방률: lastInbody['체지방률_%'], 골격근량_kg: lastInbody['골격근량_kg'],
+      체지방량_kg: lastInbody['체지방량_kg'], 기초대사량_kcal: lastInbody['기초대사량_kcal'], 내장지방: lastInbody['내장지방레벨'],
+    } : '(기록 없음)',
+    영양제목록: products.map((p) => ({ 제품ID: p.id, 제품명: p.name, 복용시간: p.time })),
+    생리: periodInfo || '(연동 안 됨)',
+  };
+  return { profile: profile, products: products, forAi: forAi, periodReady: !!(period && period.records) };
+}
+
+function addDays_(date, n) {
+  const d = new Date(date + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/* ============================== 생리 트래커 ==============================
+ * 사용자가 따로 쓰는 '생리 주기 트래커' 스프레드시트를 읽음. 쓰기는 코치 확인 카드의 저장(savePeriod)만:
+ * 생리기록 탭 1열 시작일·2열 종료일 칸만 채우고 다른 칸·다른 탭은 건드리지 않음 (2026-12-31 사용자 결정).
  * 스크립트 속성 PERIOD_SHEET_ID가 없으면 null. 읽기 실패해도 식단 앱은 계속 동작함.
  * 트래커와 같은 방식으로 읽음: 생리기록 탭 1열 시작일, 2열 종료일, 4열 메모 / 설정 탭 A열 항목, B열 값.
  */
@@ -553,6 +831,39 @@ function readPeriod_() {
     console.error(e);
     return { error: 'read_failed' };
   }
+}
+
+/**
+ * 생리 시작·종료를 트래커에 적음. kind='start': 새 줄에 시작일만 적음(같은 시작일이 있으면 그대로 둠).
+ * kind='end': 시작일이 date 이전이고 종료일이 빈 마지막 줄에 종료일을 적음.
+ * 트래커의 구글 캘린더 동기화는 트래커 쪽 동기화가 돌 때 반영됨.
+ */
+function savePeriod_(kind, date) {
+  if (kind !== 'start' && kind !== 'end') fail_('invalid_period');
+  if (!isValidDate_(date)) fail_('invalid_date', '날짜');
+  const id = PropertiesService.getScriptProperties().getProperty('PERIOD_SHEET_ID');
+  if (!id) fail_('period_not_configured');
+  const ss = SpreadsheetApp.openById(id);
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheet = ss.getSheetByName(PERIOD_TABS.records);
+  if (!sheet) fail_('period_failed', '생리기록 탭 없음');
+  const last = sheet.getLastRow();
+  const rows = last >= 2 ? sheet.getRange(2, 1, last - 1, 2).getValues().map((r, i) => ({
+    row: i + 2, start: cellToDateString_(r[0], tz), end: cellToDateString_(r[1], tz),
+  })).filter((r) => r.start) : [];
+  rows.sort((a, b) => (a.start < b.start ? -1 : 1));
+  if (kind === 'start') {
+    if (rows.some((r) => r.start === date)) return { ok: true, already: true, period: readPeriod_() };
+    // 시작일만 있는 줄(진행 중)이 이 날짜 앞 10일 안에 있으면 같은 생리로 봄
+    const open = rows.filter((r) => !r.end && r.start <= date && daysBetween_(r.start, date) <= 10).pop();
+    if (open) return { ok: true, already: true, start: open.start, period: readPeriod_() };
+    sheet.getRange(Math.max(last, 1) + 1, 1).setValue(date);
+    return { ok: true, period: readPeriod_() };
+  }
+  const target = rows.filter((r) => r.start <= date && !r.end && daysBetween_(r.start, date) <= 15).pop();
+  if (!target) fail_('period_no_open');
+  sheet.getRange(target.row, 2).setValue(date);
+  return { ok: true, start: target.start, period: readPeriod_() };
 }
 
 /** 최근 체중 기록을 날짜 내림차순으로 돌려줌. 시트에서 직접 고친 값도 그대로 읽음. */

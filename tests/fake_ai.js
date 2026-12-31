@@ -68,6 +68,56 @@ function fakeMeal(note, previous, nowDate) {
   return { items, question, when, newMeal, summary };
 }
 
+/** 가짜 코치: 말의 낱말에 따라 답·기록·추천을 돌려줌. 실제 AI와 같은 JSON 모양 */
+function fakeCoach(text) {
+  const msg = (text.match(/\[사용자의 새 말\] ([\s\S]*)$/) || [])[1] || '';
+  const ctxJson = (text.match(/\[시트 기록\]\n(.*)\n/) || [])[1];
+  const ctx = ctxJson ? JSON.parse(ctxJson) : {};
+  const prevMatch = text.match(/\[현재 식단 카드\(previous\)\]\n(.*)\n/);
+  const nowDate = (text.match(/^\[지금\] (\d{4}-\d{2}-\d{2})/) || [])[1];
+  const out = {
+    reply: '가짜 코치 답', mood: '기본', pain: 'none', quickReplies: ['오늘 운동 추천'],
+    meal: { has: false, items: [], summary: '', question: '', newMeal: true, when: { date: '', time: '', meal: '' } },
+    exercises: [], body: { has: false, date: '', weightKg: null, muscleKg: null, fatKg: null, fatPct: null, bmr: null, visceral: null },
+    supplements: [], period: { has: false, kind: 'none', date: '' }, memo: { has: false, date: '', text: '' }, recommendations: [],
+  };
+  if (/먹었|마셨|사진/.test(msg) || /\(말 없음/.test(msg)) {
+    const m = fakeMeal(/\(말 없음/.test(msg) ? '' : msg, prevMatch ? JSON.parse(prevMatch[1]) : null, nowDate);
+    out.meal = { has: true, items: m.items, summary: m.summary, question: m.question, newMeal: m.newMeal, when: m.when };
+    out.reply = '식단 정리했어. 확인 카드에서 저장을 눌러 줘';
+  }
+  const w = msg.match(/체중\s*(\d+(?:\.\d+)?)/);
+  if (w) { out.body.has = true; out.body.weightKg = Number(w[1]); }
+  if (/인바디/.test(msg)) Object.assign(out.body, { has: true, fatPct: 21.5, muscleKg: 32.1, bmr: 1650, visceral: 6 });
+  if (/스쿼트.*했/.test(msg)) out.exercises.push({ name: '스쿼트', part: '하체', sets: 3, reps: 15, weightKg: null, minutes: null, km: null, note: '', date: '', time: '' });
+  if (/영양제|비타민/.test(msg) && ctx['영양제목록'] && ctx['영양제목록'].length) {
+    out.supplements.push({ productId: ctx['영양제목록'][0]['제품ID'], qty: 1, date: '', time: '' });
+    out.supplements.push({ productId: '없는제품', qty: 1, date: '', time: '' });
+  }
+  if (/생리.*시작/.test(msg)) out.period = { has: true, kind: 'start', date: nowDate || '' };
+  if (/생리.*끝/.test(msg)) out.period = { has: true, kind: 'end', date: nowDate || '' };
+  if (/메모/.test(msg)) out.memo = { has: true, date: '', text: msg.replace(/메모해 줘/, '').trim() };
+  // 고민·추천 요청: 최근 7일에 많이 한 부위를 피해서 2~3개 (가짜 규칙)
+  if (/추천|뻐근|분밖에|분만|하체|상체|피곤|살 빼|다이어트|근육|스트레칭|자세|운동/.test(msg) && !/했어/.test(msg)) {
+    const done = JSON.stringify(ctx['최근7일'] || []);
+    const pool = [
+      { name: '고양이-소 자세', part: '코어', reason: '허리 주변을 부드럽게 풀어 뻐근함을 줄임', sets: 2, reps: 10, minutes: null, amount: '2세트 × 10회', alt: '누워서 무릎 당기기' },
+      { name: '버드독', part: '코어', reason: '허리에 부담 없이 몸통 안정 근육을 깨움', sets: 3, reps: 10, minutes: null, amount: '3세트 × 10회', alt: '데드버그' },
+      { name: '글루트 브리지', part: '하체', reason: '최근 하체 기록이 적어 엉덩이 근육을 채움', sets: 3, reps: 12, minutes: null, amount: '3세트 × 12회', alt: '한 발 브리지 대신 두 발' },
+      { name: '푸시업', part: '가슴', reason: '최근 상체 기록이 없어 가슴·팔을 같이 씀', sets: 3, reps: 10, minutes: null, amount: '3세트 × 10회', alt: '무릎 대고 푸시업' },
+      { name: '빠르게 걷기', part: '유산소', reason: '짧은 시간에 부담 없이 소모량을 늘림', sets: null, reps: null, minutes: 20, amount: '20분', alt: '제자리 걷기' },
+    ];
+    out.recommendations = pool.filter((r) => done.indexOf('(' + r.part + ')') < 0).slice(0, 3);
+    out.mood = '생각 중';
+    out.reply = '최근 기록을 보고 골랐어. 아프면 바로 멈춰.';
+    if (/뻐근/.test(msg)) out.pain = 'mild';
+  }
+  if (/AI판단심함/.test(msg)) { out.pain = 'severe'; out.reply = '진료를 먼저 받아 봐'; }
+  if (/잘했|성공/.test(msg)) out.mood = '칭찬';
+  if (/이상한기분/.test(msg)) out.mood = '화남';
+  return out;
+}
+
 /** UrlFetchApp 가짜 처리기. opts.badJsonTimes 만큼 형식이 틀린 응답을 먼저 줌 */
 function makeFetch({ badJsonTimes = 0, dbOff = false, aiStatus = 200 } = {}) {
   let bad = badJsonTimes;
@@ -77,7 +127,9 @@ function makeFetch({ badJsonTimes = 0, dbOff = false, aiStatus = 200 } = {}) {
       const req = JSON.parse(opts.payload);
       const text = req.contents[0].parts[0].text;
       let out;
+      const system = req.systemInstruction ? req.systemInstruction.parts[0].text : '';
       if (/"ok": true/.test(text)) out = { ok: true };
+      else if (/헬스 코치/.test(system)) out = fakeCoach(text);
       else {
         const prevMatch = text.match(/previous\):\n(.*)\n/);
         const note = (text.match(/사용자의 말: (.*)$/) || [])[1] || '';
@@ -98,4 +150,4 @@ function makeFetch({ badJsonTimes = 0, dbOff = false, aiStatus = 200 } = {}) {
   };
 }
 
-module.exports = { makeFetch, FAKE_DB };
+module.exports = { makeFetch, FAKE_DB, fakeCoach };

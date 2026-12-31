@@ -520,5 +520,155 @@ const col = (env, tab, name, row) => row[header(env, tab).indexOf(name)];
   });
 }
 
+// ---------------------------------------------------------------- 5단계: 코치 (가짜 AI)
+{
+  const { makeFetch } = require('./fake_ai');
+  const { createGasEnv: make } = require('./gas_mock');
+  const P = { ...props, GEMINI_API_KEY: 'fake-key', PERIOD_SHEET_ID: 'fake-period-id' };
+  const env = make(CODE, P);
+  env.call = (action, payload = {}) => env.post({ ...payload, action, password: PW });
+  env.ctx.setupSheets();
+  env.setFetch(makeFetch());
+  const pss = env.addSpreadsheet('fake-period-id');
+  const prec = pss.insertSheet('생리기록');
+  prec.rows.push(['시작일(실제)', '종료일(실제, 선택)', '주기길이(일, 자동)', '메모'],
+    [new Date('2026-11-30T00:00:00Z'), new Date('2026-12-04T00:00:00Z'), 29, '']);
+  const today = '2026-12-31';
+  const now = '2026-12-31 (목) 19:10';
+  const coach = (message, extra = {}) => env.call('coachChat', { message, now, today, history: [], ...extra });
+  const lastPrompt = () => JSON.parse(env.fetchLog[env.fetchLog.length - 1].opts.payload);
+
+  // 가짜 기록: 오늘 식단, 최근 하체 운동, 영양제, 체중
+  env.call('saveRecords', { tab: '식단', records: [
+    { '기록ID': 'CM1', '일시': '2026-12-31 08:10', '끼니': '아침', '음식명': '가짜 오트밀', '분량_g': 200, '칼로리_kcal': 300, '단백질_g': 10, '입력방법': '직접입력', '값출처': '직접입력' },
+    { '기록ID': 'CM2', '일시': '2026-12-20 12:00', '끼니': '점심', '음식명': '열흘전음식', '칼로리_kcal': 500, '입력방법': '직접입력', '값출처': '직접입력' },
+  ] });
+  env.call('saveRecords', { tab: '운동', records: [{ '기록ID': 'CE1', '일시': '2026-12-30 20:00', '종목': '런지', '부위': '하체', '세트': 3, '횟수': 12 }] });
+  env.call('saveProduct', { productId: 'P-fake1', rows: [{ '제품명': '가짜 비타민D', '1회분량': '1정', '성분': '비타민D', '함량': 1000, '단위': 'IU', '복용시간': '아침', '사용여부': 'Y' }] });
+  env.call('saveProfile', { items: { '코치 동물': '토끼', '코치 이름': '깡총', '코치 말투': '담백함' } });
+
+  t('코치: 말이 없으면 거부, 비밀번호 틀리면 거부, 시트에 쓰지 않음', () => {
+    assert.strictEqual(env.call('coachChat', { message: '' }).error, 'invalid_coach_input');
+    assert.strictEqual(env.post({ action: 'coachChat', message: '안녕', password: 'x' }).error, 'unauthorized');
+    const before = dataRows(env, '식단').length;
+    assert.strictEqual(coach('점심에 김치찌개랑 밥 먹었어').ok, true);
+    assert.strictEqual(dataRows(env, '식단').length, before);
+  });
+  t('코치: 근거는 시트 기록(오늘·최근 7일만), 이름·동물·말투를 프롬프트에 씀', () => {
+    coach('오늘 어땠어?');
+    const p = lastPrompt();
+    const text = p.contents[0].parts[0].text;
+    const sys = p.systemInstruction.parts[0].text;
+    assert.ok(text.indexOf('가짜 오트밀') >= 0, '오늘 식단');
+    assert.ok(text.indexOf('런지(하체)') >= 0, '최근 운동 부위');
+    assert.ok(text.indexOf('열흘전음식') < 0, '7일 넘은 기록은 안 보냄');
+    assert.ok(text.indexOf('P-fake1') >= 0, '영양제 목록');
+    assert.ok(sys.indexOf('깡총') >= 0 && sys.indexOf('토끼') >= 0 && sys.indexOf('담백함') >= 0);
+    assert.ok(sys.indexOf('기록이 없음') >= 0, '없으면 없다고 답하는 규칙');
+  });
+  t('코치: 먹은 말은 식단 카드용 음식(100g당 값)으로, 모르는 값은 빈칸', () => {
+    const r = coach('점심에 김치찌개랑 밥 먹었어');
+    assert.ok(r.meal && r.meal.items.length >= 2);
+    assert.strictEqual(r.meal.items[0].source, 'AI추정');
+    assert.strictEqual(r.meal.items[0].per100['당류_g'], '');
+    assert.strictEqual(r.meal.when.meal, '점심');
+  });
+  t('코치: 사진만 보내도 식단으로 정리하고 사진은 AI에만 보냄', () => {
+    const IMG = Buffer.from('가짜 사진').toString('base64');
+    const r = env.call('coachChat', { message: '', image: IMG, mime: 'image/jpeg', now, today });
+    assert.ok(r.meal && r.meal.items.length === 3);
+    assert.strictEqual(lastPrompt().contents[0].parts[1].inline_data.data, IMG);
+  });
+  t('코치: 체중·인바디·운동·영양제·메모를 기록 후보로 뽑음 (목록에 없는 영양제는 버림)', () => {
+    const r = coach('체중 63.4 인바디도 쟀어. 스쿼트 했어. 비타민 먹었고 메모해 줘 오늘 컨디션 좋음');
+    assert.strictEqual(r.body['체중_kg'], 63.4);
+    assert.strictEqual(r.body['기초대사량_kcal'], 1650);
+    assert.strictEqual(r.body['골격근량_kg'], 32.1);
+    assert.strictEqual(r.body['체지방량_kg'], '', '없는 값은 빈칸');
+    assert.strictEqual(r.exercises[0]['종목'], '스쿼트');
+    assert.strictEqual(r.exercises[0]['부위'], '하체');
+    assert.deepStrictEqual(r.supplements.map((x) => x['제품ID']), ['P-fake1']);
+    assert.ok(r.memo && r.memo.text.indexOf('컨디션') >= 0);
+  });
+  t('코치: 고민 10개 모두 이유·양·대체 동작이 붙은 추천 2~3개, 최근 많이 한 부위(하체)는 피함', () => {
+    const worries = ['허리가 뻐근해', '20분밖에 없어', '오늘 뭐 할까 추천해 줘', '상체 운동 하고 싶어', '피곤한데 가볍게 할 거',
+      '살 빼려면 뭐가 좋아? 추천', '근육 늘리고 싶어', '스트레칭 알려 줘', '자세가 구부정해서 고치고 싶어', '10분만 운동할래'];
+    worries.forEach((w) => {
+      const r = coach(w);
+      assert.ok(r.recommendations.length >= 2 && r.recommendations.length <= 3, w + ': 추천 수 ' + r.recommendations.length);
+      r.recommendations.forEach((x) => {
+        assert.ok(x.reason && x.amount && x.alt, w + ': 이유·양·대체');
+        assert.notStrictEqual(x.part, '하체', w + ': 최근 하체 기록이 있어 피함');
+      });
+    });
+  });
+  t('코치: 심한 통증 문장은 AI 없이 진료 권고, 추천 없음, 한도도 안 씀', () => {
+    const severe = ['허리가 너무 아파서 못 움직이겠어', '무릎이 2주째 아파', '다리가 저려', '발목이 퉁퉁 부었어', '운동하다 가슴이 조여', '어깨 통증이 점점 심해져'];
+    P.AI_USAGE = '';
+    const calls = env.fetchLog.length;
+    severe.forEach((m) => {
+      const r = coach(m + ' 운동 추천해 줘');
+      assert.strictEqual(r.safety, true, m);
+      assert.strictEqual(r.recommendations.length, 0, m);
+      assert.ok(/진료|병원/.test(r.reply), m);
+      assert.strictEqual(r.mood, '걱정');
+    });
+    assert.strictEqual(env.fetchLog.length, calls, 'AI 호출 없음');
+    assert.strictEqual(P.AI_USAGE, '');
+  });
+  t('코치: 가벼운 뻐근함은 추천함, AI가 심하다고 보면 추천을 버림', () => {
+    assert.ok(coach('목이 좀 뻐근해').recommendations.length >= 2);
+    const r = coach('AI판단심함 추천해 줘');
+    assert.strictEqual(r.safety, true);
+    assert.strictEqual(r.recommendations.length, 0);
+  });
+  t('코치: 표정은 정해진 5가지만', () => {
+    assert.strictEqual(coach('오늘 운동 성공했어').mood, '칭찬');
+    assert.strictEqual(coach('이상한기분').mood, '기본');
+  });
+  t('코치: 한도를 같이 씀', () => {
+    P.AI_DAILY_LIMIT = '1';
+    P.AI_USAGE = '';
+    assert.strictEqual(coach('안녕').ok, true);
+    assert.strictEqual(coach('안녕').error, 'ai_limit');
+    delete P.AI_DAILY_LIMIT;
+    P.AI_USAGE = '';
+  });
+  t('코치: 야간 모드면 낮 12시 전 기록은 전날 하루로 묶음', () => {
+    env.call('saveRecords', { tab: '식단', records: [{ '기록ID': 'CM3', '일시': '2027-01-01 03:00', '끼니': '저녁', '음식명': '새벽야식', '칼로리_kcal': 400, '입력방법': '직접입력', '값출처': '직접입력' }] });
+    coach('오늘 뭐 먹었지', { night: true });
+    const ctx = JSON.parse(lastPrompt().contents[0].parts[0].text.match(/\[시트 기록\]\n(.*)\n/)[1]);
+    assert.ok(ctx['오늘']['식단'].some((m) => m['음식명'] === '새벽야식'), '1일 03시는 31일 하루');
+    assert.ok(!ctx['오늘']['식단'].some((m) => m['음식명'] === '가짜 오트밀'), '31일 08시는 30일 하루');
+    coach('오늘 뭐 먹었지');
+    const ctx2 = JSON.parse(lastPrompt().contents[0].parts[0].text.match(/\[시트 기록\]\n(.*)\n/)[1]);
+    assert.ok(ctx2['오늘']['식단'].some((m) => m['음식명'] === '가짜 오트밀'));
+  });
+  t('코치: 생리 시작·끝을 뽑고 트래커에 시작일·종료일만 씀', () => {
+    const r = coach('오늘 생리 시작했어');
+    assert.deepStrictEqual(r.period, { kind: 'start', date: '2026-12-31' });
+    const s1 = env.call('savePeriod', { kind: 'start', date: '2026-12-31' });
+    assert.strictEqual(s1.ok, true);
+    const row = prec.rows[prec.rows.length - 1];
+    assert.strictEqual(row[0], '2026-12-31');
+    assert.strictEqual(row[2], undefined, '3열(주기길이)은 건드리지 않음');
+    assert.strictEqual(env.call('savePeriod', { kind: 'start', date: '2027-01-02' }).already, true, '진행 중이면 같은 생리');
+    assert.strictEqual(prec.rows.length, 3);
+    const e = env.call('savePeriod', { kind: 'end', date: '2027-01-04' });
+    assert.strictEqual(e.start, '2026-12-31');
+    assert.strictEqual(prec.rows[2][1], '2027-01-04');
+    assert.ok(e.period.records.some((x) => x.start === '2026-12-31' && x.end === '2027-01-04'));
+    assert.strictEqual(env.call('savePeriod', { kind: 'end', date: '2027-03-01' }).error, 'period_no_open');
+    assert.strictEqual(env.call('savePeriod', { kind: 'x', date: '2027-03-01' }).error, 'invalid_period');
+    assert.strictEqual(env.post({ action: 'savePeriod', kind: 'start', date: '2027-03-01', password: 'x' }).error, 'unauthorized');
+  });
+}
+{
+  const env = fresh();
+  t('코치: 트래커가 없으면 생리 기록 후보를 안 내고 savePeriod는 period_not_configured', () => {
+    assert.strictEqual(env.call('savePeriod', { kind: 'start', date: '2026-12-31' }).error, 'period_not_configured');
+  });
+}
+
 console.log(`\n${pass}개 통과, ${failed}개 실패`);
 process.exit(failed ? 1 : 0);
